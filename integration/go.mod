@@ -10,7 +10,7 @@ go 1.27.4
 require (
 	github.com/cinc-project/cinc-api v1.0.0
 	github.com/cinc-project/cinc-cli v0.0.0
-	github.com/cinc-project/cinc-server-ng v0.22.0
+	github.com/cinc-project/cinc-server-ng v0.23.1
 	github.com/creack/pty v1.1.24
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/crypto v0.59.0
