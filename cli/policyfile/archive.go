@@ -17,7 +17,7 @@ const BundleLockName = "Policyfile.lock.json"
 
 // OpenBundle resolves a push-archive input — either a .tar.gz archive (as
 // written by Export with --archive) or an already-extracted bundle directory —
-// to an on-disk bundle directory holding the lock and a cookbooks/ tree. A
+// to an on-disk bundle directory holding the lock and the cookbook artifacts. A
 // tarball is extracted into a fresh temp directory; the returned cleanup removes
 // it. cleanup is always non-nil and safe to defer (a no-op for a directory
 // input).
@@ -50,24 +50,29 @@ func OpenBundle(path string) (string, func(), error) {
 }
 
 // LoadBundleCookbooks reads each cookbook the lock pins from a bundle's
-// cookbooks/<name>-<identifier>/ tree into an uploadable LocalCookbook, keyed by
+// cookbook_artifacts/<name>-<identifier>/ tree into an uploadable LocalCookbook, keyed by
 // cookbook name. The directory layout matches what Export writes. PushRevision
 // uploads each one under its lock name, so the identifier suffix on the
 // directory never reaches the server.
 func LoadBundleCookbooks(dir string, lock *cinc.PolicyRevision) (map[string]*cinc.LocalCookbook, error) {
 	cookbooks := make(map[string]*cinc.LocalCookbook, len(lock.CookbookLocks))
 	for name, cl := range lock.CookbookLocks {
-		ddi := cl.DottedIdentifier()
-		// name and ddi come from the (untrusted) lock; keep the lookup from
-		// escaping the bundle's cookbooks directory.
-		cbDir, err := safeJoin(dir, "cookbooks", name+"-"+ddi)
+		rel := filepath.Join("cookbook_artifacts", name+"-"+cl.Identifier)
+		cbDir, err := safeJoin(dir, "cookbook_artifacts", name+"-"+cl.Identifier)
 		if err != nil {
-			return nil, fmt.Errorf("the bundle's lock names cookbook %q with identifier %q, which we won't use as a directory name: %w. "+
-				"The lock is damaged or hand-edited; export the bundle again with `%s policy export --archive`", name, ddi, err, progname.Get())
+			return nil, fmt.Errorf("unsafe bundle cookbook %q: %w", name, err)
+		}
+		if _, err := os.Stat(cbDir); os.IsNotExist(err) {
+			// Archives from earlier releases use the dotted identifier.
+			legacyName := name + "-" + cl.DottedIdentifier()
+			rel = filepath.Join("cookbooks", legacyName)
+			cbDir, err = safeJoin(dir, "cookbooks", legacyName)
+			if err != nil {
+				return nil, fmt.Errorf("unsafe bundle cookbook %q: %w", name, err)
+			}
 		}
 		cb, err := cinc.LocalCookbookFromDir(cbDir, cl.Version)
 		if err != nil {
-			rel := filepath.Join("cookbooks", name+"-"+ddi)
 			return nil, fmt.Errorf("we couldn't load cookbook %q from the bundle: the lock says it's in %s, and reading it failed (%w). "+
 				"The bundle looks incomplete; export it again with `%s policy export --archive`", name, rel, err, progname.Get())
 		}

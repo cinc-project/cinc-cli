@@ -120,7 +120,7 @@ func TestPolicyPushArchiveCommandTarballInput(t *testing.T) {
 // must still land under the lock's name, base.
 func TestPolicyPushArchiveUploadsUnderLockName(t *testing.T) {
 	bundleDir, _ := exportBundle(t)
-	dirs, err := filepath.Glob(filepath.Join(bundleDir, "cookbooks", "base-*"))
+	dirs, err := filepath.Glob(filepath.Join(bundleDir, "cookbook_artifacts", "base-*"))
 	if err != nil || len(dirs) != 1 {
 		t.Fatalf("bundle cookbook dirs = %v, %v; want one base-* dir", dirs, err)
 	}
@@ -128,10 +128,9 @@ func TestPolicyPushArchiveUploadsUnderLockName(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The new metadata.rb changes the cookbook's content, so pin it afresh,
-	// and move it to the base-<dotted identifier> directory a bundle uses.
+	// and move it to the base-<identifier> directory a bundle uses.
 	identifier := repinLock(t, filepath.Join(bundleDir, "Policyfile.lock.json"), dirs[0])
-	_, dotted := cookbookIdentifiers(t, dirs[0])
-	if err := os.Rename(dirs[0], filepath.Join(bundleDir, "cookbooks", "base-"+dotted)); err != nil {
+	if err := os.Rename(dirs[0], filepath.Join(bundleDir, "cookbook_artifacts", "base-"+identifier)); err != nil {
 		t.Fatal(err)
 	}
 
