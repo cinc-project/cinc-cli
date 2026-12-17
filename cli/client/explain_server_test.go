@@ -195,6 +195,58 @@ func TestExplainConflict(t *testing.T) {
 		progname.Get()+" node list")
 }
 
+// createConflict sends create to a server that answers 409, through the
+// typed cinc-api call, which records the created object's name on the error.
+func createConflict(t *testing.T, create func(context.Context, *cinc.Client) error) (Target, error) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":["Object already exists"]}`))
+	}))
+	t.Cleanup(srv.Close)
+	p := profileFor(t, srv)
+	c, err := New(p)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := create(ctx, c); err != nil {
+		return TargetFor("default", "/home/tim/.cinc/credentials", p), err
+	}
+	t.Fatal("create: want a 409 error")
+	return Target{}, nil
+}
+
+// A create POSTs to the collection, so the path can't say which object
+// already exists; the name the create sent can.
+func TestExplainConflictNamesTheCreatedObject(t *testing.T) {
+	cases := []struct {
+		name   string
+		create func(context.Context, *cinc.Client) error
+		want   string
+		list   string
+	}{
+		{"node", func(ctx context.Context, c *cinc.Client) error {
+			_, err := c.Nodes.Create(ctx, &cinc.Node{Name: "web1"})
+			return err
+		}, `node "web1" already exists in organization "acme"`, "node list"},
+		{"data bag item", func(ctx context.Context, c *cinc.Client) error {
+			_, _, err := c.DataBags.Items("creds").Create(ctx, cinc.DataBagItem{"id": "db"})
+			return err
+		}, `item "db" in data bag "creds" already exists in organization "acme"`, "databag item list creds"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			target, raw := createConflict(t, tc.create)
+			msg := explainServer(t, raw, target)
+			wantMentions(t, msg, tc.want, "Object already exists", progname.Get()+" "+tc.list)
+		})
+	}
+}
+
 func TestExplainConflictUnderAParent(t *testing.T) {
 	target, raw := serverError(t, "POST", "/organizations/acme/clients/web1/keys", 409, `{"error":["Key already exists"]}`)
 	wantMentions(t, explainServer(t, raw, target), `a key of client "web1" with that name already exists in organization "acme"`,
@@ -314,10 +366,10 @@ func TestExplainKeepsServerTextOutOfSuggestedCommands(t *testing.T) {
 // Control characters and ANSI escape sequences in the server's message are
 // stripped before it is printed to the terminal.
 func TestExplainStripsControlCharactersFromServerText(t *testing.T) {
-	body := `{"error":["\u001b[2J\u001b[31mmissing delete permission\u001b[0m\u0007\rspoofed"]}`
+	body := `{"error":["\u001b[2J\u001b[31mmissing delete permission\u001b[0m\u0007\rspoofed\n\u202Etxt.exe"]}`
 	target, raw := serverError(t, "DELETE", "/organizations/acme/nodes/web1", 403, body)
 	msg := explainServer(t, raw, target)
-	for _, bad := range []string{"\x1b", "\x07", "\r"} {
+	for _, bad := range []string{"\x1b", "\x07", "\r", "\u202e", "spoofed\n"} {
 		if strings.Contains(msg, bad) {
 			t.Errorf("explained error kept control character %q:\n%q", bad, msg)
 		}

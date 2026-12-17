@@ -123,12 +123,12 @@ func (k identity) setting() string {
 	return "that's the supermarket_key setting"
 }
 
-// keyLoadError explains a signing key that couldn't be read (readErr) or
-// parsed (parseErr).
-func keyLoadError(k identity, readErr, parseErr error) error {
+// keyLoadError explains a signing key that sm.LoadKeyFile couldn't read or
+// that isn't a usable private key.
+func keyLoadError(k identity, err error) error {
 	prog := progname.Get()
 	switch {
-	case errors.Is(readErr, fs.ErrNotExist):
+	case errors.Is(err, fs.ErrNotExist):
 		steps := fmt.Sprintf(`Here's how to fix it:
   - If you have the key file somewhere else, set %s in %s to its full path.
   - If you don't have it, you need the private key of the account you sign in to %s with. Supermarket checks every upload against that account's public key, so another .pem file won't work.
@@ -138,35 +138,35 @@ func keyLoadError(k identity, readErr, parseErr error) error {
 			steps += `
   - If you publish under a different account than your Cinc server client, add supermarket_client_name and supermarket_key to the profile.`
 		}
-		return explain(readErr, `can't find your Supermarket key at %s.
+		return explain(err, `can't find your Supermarket key at %s.
 
 %s signs every cookbook it shares with a private key file, so the Supermarket at %s knows the upload really comes from its user %q. %s says the key is at the path above (%s), but there's no file there.
 
 %s`, k.keyPath, prog, k.site, k.user, capitalize(k.where()), k.setting(), steps)
-	case errors.Is(readErr, fs.ErrPermission):
+	case errors.Is(err, fs.ErrPermission):
 		fix := fmt.Sprintf(`To fix it, make the file readable by you and nobody else:
   chmod 600 %s
 If another account owns the file, take ownership first with `+"`sudo chown $(whoami) %s`"+`.`, k.keyPath, k.keyPath)
 		if runtime.GOOS == "windows" {
 			fix = "To fix it, right-click the file, open Properties > Security, and give your account Read access."
 		}
-		return explain(readErr, `can't read your Supermarket key at %s.
+		return explain(err, `can't read your Supermarket key at %s.
 
 The file is there, but your account doesn't have permission to open it. %s needs to read this key (the %s setting in %s) to sign the cookbooks it shares on %s.
 
 %s`, k.keyPath, prog, k.keySet, k.where(), k.site, fix)
-	case readErr != nil:
-		return explain(readErr, `can't read your Supermarket key at %s: %v.
+	case !errors.Is(err, sm.ErrInvalidKey):
+		return explain(err, `can't read your Supermarket key at %s: %v.
 
 The %s setting in %s should name the private key file (.pem) %s signs Supermarket uploads with.`,
-			k.keyPath, readErr, k.keySet, k.where(), prog)
+			k.keyPath, err, k.keySet, k.where(), prog)
 	}
-	return explain(parseErr, `your Supermarket key at %s isn't a private key we can use.
+	return explain(err, `your Supermarket key at %s isn't a private key we can use.
 
 The file is there, but %s couldn't read an RSA private key from it (%v). It's the %s setting in %s. A private key is a PEM file whose first line is "-----BEGIN RSA PRIVATE KEY-----" or "-----BEGIN PRIVATE KEY-----"; a public key or certificate won't work.
 
 Point %s at the private key (.pem) for %q.`,
-		k.keyPath, prog, parseErr, k.keySet, k.where(), k.keySet, k.user)
+		k.keyPath, prog, err, k.keySet, k.where(), k.keySet, k.user)
 }
 
 func capitalize(s string) string {
@@ -301,40 +301,46 @@ func (c *Client) shareError(cookbook, version string, err error) error {
 	}
 	said := strings.Join(resp.Messages, " ")
 	switch {
-	case resp.Code == "AUTHENTICATION_FAILED" && strings.Contains(said, "Could not find user"):
+	case errors.Is(err, sm.ErrUnknownUser):
 		return explain(err, `the Supermarket at %s doesn't have a user named %q.
 
 %s shares cookbooks as the user named by %s in %s, and Supermarket only accepts uploads from people who have signed in to it.
   - If your Supermarket account has a different name, set supermarket_client_name to that name in %s.
   - If you've never used %s, sign in there once to create your account, then share again.`,
 			site, k.user, prog, k.userSet, k.where(), k.file(), site)
-	case resp.Code == "AUTHENTICATION_FAILED" && strings.Contains(said, "log into"):
+	case errors.Is(err, sm.ErrNoPublicKey):
 		return explain(err, `the Supermarket at %s doesn't have a key on file for %q yet.
 
 Supermarket learns your public key the first time you sign in to its website. Sign in to %s as %q, allow it to read your account details when it asks, then share again.`,
 			site, k.user, site, k.user)
-	case resp.Code == "AUTHENTICATION_FAILED" && strings.Contains(said, "key pair"):
+	case errors.Is(err, sm.ErrSignatureRejected):
 		fix := "Check that supermarket_key in " + k.file() + " points at the private key of your Supermarket account."
 		if k.keySet == "client_key" {
 			fix = "supermarket_key isn't set, so " + prog + " used client_key, your Cinc server client's key, which usually isn't the same. Set supermarket_key in " + k.file() + " to the private key of your Supermarket account."
 		}
-		return explain(err, `the Supermarket at %s didn't accept the key %s signed the upload with.
+		// Supermarket sends the same message for a key that doesn't match,
+		// a clock more than 15 minutes off and a body that doesn't match its
+		// hash, so the advice covers the first two (the third is a client bug).
+		return explain(err, `the Supermarket at %s didn't accept the signature on the upload.
 
-%s signed as %q with %s (the %s setting in %s), but that isn't the private key matching the public key Supermarket has for %q.
-  - %s
-  - If you changed your key recently, sign out of %s and sign back in so it picks up the new public key.`,
-			site, prog, prog, k.user, k.keyPath, k.keySet, k.where(), k.user, fix, site)
+%s signed as %q with %s (the %s setting in %s). Supermarket gives this same answer for two different problems, so check both:
+  - The key might not be the private key matching the public key Supermarket has for %q. %s
+  - If you changed your key recently, sign out of %s and sign back in so it picks up the new public key.
+  - This computer's clock might be off by more than 15 minutes, since every signed request carries a timestamp. Check the system clock and time zone.`,
+			site, prog, k.user, k.keyPath, k.keySet, k.where(), k.user, fix, site)
+	case errors.Is(err, sm.ErrInvalidSignedRequest):
+		return explain(err, `the Supermarket at %s couldn't read the signature on the upload.
+
+%s sends the signature in X-Ops-* request headers, and some of them didn't arrive in a form Supermarket could parse. That usually means a proxy between you and %s removed or rewrote them. If you share through a proxy, let the X-Ops-* headers through unchanged, then share again.`,
+			site, prog, site)
 	case resp.Code == "AUTHENTICATION_FAILED":
-		return explain(err, `the Supermarket at %s couldn't verify the signature on the upload.
-
-That usually means this computer's clock is off by more than a few minutes, since signed requests carry a timestamp. Check the system clock, then share again. Supermarket said: %s`,
-			site, said)
+		return explain(err, `the Supermarket at %s couldn't verify who sent the upload. Supermarket said: %s`, site, said)
 	case errors.Is(err, sm.ErrUnauthorized) || errors.Is(err, sm.ErrForbidden):
 		return explain(err, `%q isn't allowed to publish %s on %s.
 
 Someone else already owns the %s cookbook there, and only its owner and collaborators can publish new versions. Ask the owner (run `+"`%s supermarket show %s`"+` to see who maintains it) to add %q as a collaborator, or publish your cookbook under a different name.`,
 			k.user, cookbook, site, cookbook, prog, cookbook, k.user)
-	case errors.Is(err, sm.ErrInvalidData) && strings.Contains(said, "already exists"):
+	case errors.Is(err, sm.ErrVersionExists):
 		return explain(err, `%s %s is already published on %s.
 
 Supermarket never replaces a published version, so each share needs a new version number. Raise the version in your cookbook's metadata.rb (or metadata.json), then share again.`,

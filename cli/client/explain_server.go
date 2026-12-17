@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"unicode"
 
 	cinc "github.com/cinc-project/cinc-api"
 
@@ -128,12 +127,15 @@ func (e responseExplainer) on() string {
 	return ""
 }
 
-// serverMessage is what the server said, with control characters and
-// terminal escape sequences removed: it is printed to the user's terminal,
-// and a hostile server could otherwise repaint or retitle it.
+// serverMessage is what the server said, on one line. cinc-api has already
+// removed terminal escape sequences and every control character but newline
+// and tab, so a hostile server can't repaint or retitle the terminal; those
+// two become spaces here because the message is quoted inside a sentence.
 func (e responseExplainer) serverMessage() string {
-	return sanitize(e.er.ServerMessage())
+	return oneLine.Replace(e.er.ServerMessage())
 }
+
+var oneLine = strings.NewReplacer("\n", " ", "\t", " ")
 
 // actor is the name the request was signed as: the one the server quoted
 // back when it is a plain Chef name, else the profile's client_name.
@@ -196,23 +198,6 @@ var quotedName = regexp.MustCompile(`'([^']+)'`)
 // chefName is the character set of a Chef client, user or object name.
 // Only a name that matches goes into a suggested command.
 var chefName = regexp.MustCompile(`^[A-Za-z0-9_.:-]+$`)
-
-// ansiEscape matches terminal escape sequences: CSI (colors, cursor
-// movement, screen clears), OSC (window titles, hyperlinks), and any other
-// two-byte escape.
-var ansiEscape = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[@-_]?`)
-
-// sanitize removes escape sequences from s and turns any other control
-// character into a space, so server text can't drive the terminal.
-func sanitize(s string) string {
-	s = ansiEscape.ReplaceAllString(s, "")
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, s)
-}
 
 // missingPerm picks the permission out of "missing delete permission".
 var missingPerm = regexp.MustCompile(`missing (\w+) permission`)
@@ -349,6 +334,11 @@ Everything on a Cinc server lives inside an organization, and the organization c
 
 func (e responseExplainer) conflict() string {
 	s := e.s
+	// A create POSTs to the collection, so the path has no name in it;
+	// cinc-api records the name the create sent.
+	if s.name == "" && e.er.Name != "" && s.kind != "member" {
+		s.name = e.er.Name
+	}
 	switch {
 	case strings.Contains(e.serverMessage(), "is frozen") && s.name != "":
 		return fmt.Sprintf("%s is frozen, so it can't be replaced.\n\n%s\n\nBump the version in the cookbook's metadata.rb and upload it again.",
