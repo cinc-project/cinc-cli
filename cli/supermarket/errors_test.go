@@ -102,6 +102,9 @@ func TestNewExplainsKeyThatIsNotAPrivateKey(t *testing.T) {
 		"supermarket_key",
 		`"tim"`,
 	)
+	if !errors.Is(err, sm.ErrInvalidKey) {
+		t.Errorf("errors.Is(err, sm.ErrInvalidKey) = false for %v", err)
+	}
 }
 
 func TestNewAnonymousExplainsInvalidSite(t *testing.T) {
@@ -328,6 +331,13 @@ func shareAgainst(t *testing.T, status int, body string) error {
 	return err
 }
 
+// shareReasons are the library's narrow sentinels for share failures that
+// share an error_code but need different fixes.
+var shareReasons = []error{
+	sm.ErrVersionExists, sm.ErrUnknownUser, sm.ErrNoPublicKey,
+	sm.ErrSignatureRejected, sm.ErrInvalidSignedRequest,
+}
+
 // The bodies below are the ones upstream Supermarket's
 // CookbookUploadsController sends, from its en.yml locale strings.
 func TestShareExplainsSupermarketRejections(t *testing.T) {
@@ -335,6 +345,7 @@ func TestShareExplainsSupermarketRejections(t *testing.T) {
 		name     string
 		status   int
 		body     string
+		broad    error
 		sentinel error
 		wants    []string
 	}{
@@ -342,58 +353,68 @@ func TestShareExplainsSupermarketRejections(t *testing.T) {
 			name:     "unknown user",
 			status:   http.StatusUnauthorized,
 			body:     `{"error_code":"AUTHENTICATION_FAILED","error_messages":["Could not find user 'tim'."]}`,
-			sentinel: sm.ErrUnauthorized,
+			broad:    sm.ErrUnauthorized,
+			sentinel: sm.ErrUnknownUser,
 			wants:    []string{`doesn't have a user named "tim"`, "supermarket_client_name", "sign in"},
 		},
 		{
 			name:     "never signed in",
 			status:   http.StatusUnauthorized,
 			body:     `{"error_code":"AUTHENTICATION_FAILED","error_messages":["Before you can perform knife activities that require authentication, you must log into https://supermarket.example.test and grant it permission to access your Chef account information."]}`,
-			sentinel: sm.ErrUnauthorized,
+			broad:    sm.ErrUnauthorized,
+			sentinel: sm.ErrNoPublicKey,
 			wants:    []string{`doesn't have a key on file for "tim"`, "Sign in to"},
 		},
 		{
 			name:     "wrong key",
 			status:   http.StatusUnauthorized,
 			body:     `{"error_code":"AUTHENTICATION_FAILED","error_messages":["Authentication failed due to an invalid public/private key pair. If you have changed your keys recently try logging out and logging back in to Supermarket."]}`,
-			sentinel: sm.ErrUnauthorized,
-			wants:    []string{`didn't accept the key`, "client_key", "supermarket_key", "sign out"},
+			broad:    sm.ErrUnauthorized,
+			sentinel: sm.ErrSignatureRejected,
+			wants:    []string{`didn't accept the signature`, "client_key", "supermarket_key", "sign out", "clock"},
 		},
 		{
-			name:     "bad signature",
+			name:     "malformed signed request",
 			status:   http.StatusBadRequest,
 			body:     `{"error_code":"AUTHENTICATION_FAILED","error_messages":["Authentication failed due to an invalid signed request."]}`,
-			sentinel: sm.ErrUnauthorized,
-			wants:    []string{"couldn't verify the signature", "clock"},
+			broad:    sm.ErrUnauthorized,
+			sentinel: sm.ErrInvalidSignedRequest,
+			wants:    []string{"couldn't read the signature", "proxy", "X-Ops-"},
 		},
 		{
-			name:     "not a collaborator",
-			status:   http.StatusUnauthorized,
-			body:     `{"error_code":"UNAUTHORIZED","error_messages":["You are not authorized to upload this cookbook."]}`,
-			sentinel: sm.ErrUnauthorized,
-			wants:    []string{`"tim" isn't allowed to publish nginx`, "collaborator", "supermarket show nginx"},
+			name:   "not a collaborator",
+			status: http.StatusUnauthorized,
+			body:   `{"error_code":"UNAUTHORIZED","error_messages":["You are not authorized to upload this cookbook."]}`,
+			broad:  sm.ErrUnauthorized,
+			wants:  []string{`"tim" isn't allowed to publish nginx`, "collaborator", "supermarket show nginx"},
 		},
 		{
 			name:     "version already published",
 			status:   http.StatusBadRequest,
 			body:     `{"error_code":"INVALID_DATA","error_messages":["nginx (1.2.0) already exists. A cookbook's version number must be unique."]}`,
-			sentinel: sm.ErrInvalidData,
+			broad:    sm.ErrInvalidData,
+			sentinel: sm.ErrVersionExists,
 			wants:    []string{"nginx 1.2.0 is already published", "metadata.rb"},
 		},
 		{
-			name:     "unknown category",
-			status:   http.StatusBadRequest,
-			body:     `{"error_code":"INVALID_DATA","error_messages":["Category 'Other' does not exist."]}`,
-			sentinel: sm.ErrInvalidData,
-			wants:    []string{"turned down nginx 1.2.0", "Category 'Other' does not exist.", "supermarket share nginx 'Web Servers'"},
+			name:   "unknown category",
+			status: http.StatusBadRequest,
+			body:   `{"error_code":"INVALID_DATA","error_messages":["Category 'Other' does not exist."]}`,
+			broad:  sm.ErrInvalidData,
+			wants:  []string{"turned down nginx 1.2.0", "Category 'Other' does not exist.", "supermarket share nginx 'Web Servers'"},
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			err := shareAgainst(t, tc.status, tc.body)
 			assertMessage(t, err, tc.wants...)
-			if !errors.Is(err, tc.sentinel) {
-				t.Errorf("errors.Is(err, %v) = false for %v", tc.sentinel, err)
+			if !errors.Is(err, tc.broad) {
+				t.Errorf("errors.Is(err, %v) = false for %v", tc.broad, err)
+			}
+			for _, r := range shareReasons {
+				if got, want := errors.Is(err, r), r == tc.sentinel; got != want {
+					t.Errorf("errors.Is(err, %v) = %v, want %v for %v", r, got, want, err)
+				}
 			}
 		})
 	}

@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"slices"
 
 	cinc "github.com/cinc-project/cinc-api"
@@ -103,15 +102,9 @@ func New(profile config.Profile, site string, opts ...Option) (*Client, error) {
 	if expanded, err := config.ExpandHome(keyPath); err == nil {
 		c.identity.keyPath = expanded
 	}
-	// Read and parse separately so the message can tell a missing or
-	// unreadable file from one that isn't a private key.
-	pemBytes, err := os.ReadFile(c.identity.keyPath)
+	key, err := sm.LoadKeyFile(c.identity.keyPath)
 	if err != nil {
-		return nil, keyLoadError(c.identity, err, nil)
-	}
-	key, err := sm.ParseKey(pemBytes)
-	if err != nil {
-		return nil, keyLoadError(c.identity, nil, err)
+		return nil, keyLoadError(c.identity, err)
 	}
 	c.api, err = sm.NewClient(sm.Config{
 		BaseURL:  base.String(),
