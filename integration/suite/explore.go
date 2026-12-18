@@ -101,7 +101,8 @@ func testExploreDelete(t *testing.T, _ Target, c *cli) {
 func testExploreDataBagSearch(t *testing.T, _ Target, c *cli) {
 	bag := createSearchBag(c, map[string]map[string]any{
 		"alice": {"shell": "zsh"},
-		"bob":   {"shell": "bash"},
+		// bob's own "name" field must not stand in for his id.
+		"bob": {"shell": "bash", "name": "Bob Brown"},
 	})
 	c.awaitSearch(1, bag, "id:bob")
 

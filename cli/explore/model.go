@@ -362,7 +362,7 @@ func searchCmd(ctx context.Context, c *cinc.Client, kind Kind, index, query stri
 		}
 		names := make(map[string]bool, len(rows))
 		for _, raw := range rows {
-			if id := searchRowIdentity(raw); id != "" {
+			if id := searchRowIdentity(index, raw); id != "" {
 				names[id] = true
 			}
 		}
@@ -370,12 +370,14 @@ func searchCmd(ctx context.Context, c *cinc.Client, kind Kind, index, query stri
 	}
 }
 
-// searchRowIdentity pulls a search hit's list identity: its name, or its id
-// for objects keyed by id (data bag items). The row is unwrapped first, so a
-// data bag item a full search returns inside a Chef::DataBagItem envelope is
-// identified by its own id, which is what the item list is keyed by, not by
-// the envelope's data_bag_item_<bag>_<id> name.
-func searchRowIdentity(raw json.RawMessage) string {
+// searchRowIdentity pulls a search hit's list identity: its name on the
+// node, role, environment and client indexes, its id in a data bag. The row
+// is unwrapped first, so a data bag item a full search returns inside a
+// Chef::DataBagItem envelope is identified by its own id, which is what the
+// item list is keyed by, not by the envelope's data_bag_item_<bag>_<id>
+// name. An item's own "name" field is just data, so it never stands in for
+// the id.
+func searchRowIdentity(index string, raw json.RawMessage) string {
 	var o struct {
 		Name string `json:"name"`
 		ID   string `json:"id"`
@@ -383,10 +385,16 @@ func searchRowIdentity(raw json.RawMessage) string {
 	if err := json.Unmarshal(cinc.UnwrapSearchRow(raw), &o); err != nil {
 		return ""
 	}
-	if o.Name != "" {
-		return o.Name
+	first, second := o.Name, o.ID
+	switch index {
+	case "node", "role", "environment", "client":
+	default:
+		first, second = o.ID, o.Name
 	}
-	return o.ID
+	if first != "" {
+		return first
+	}
+	return second
 }
 
 // serverInfoCmd asks the server which Chef API versions it supports, for

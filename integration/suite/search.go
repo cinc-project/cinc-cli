@@ -272,10 +272,11 @@ func createSearchBag(c *cli, items map[string]map[string]any) string {
 // testSearchDataBag searches a data bag's items. erchef returns each item
 // wrapped (name "data_bag_item_<bag>_<id>", the item under raw_data); the
 // CLI must emit the item itself, identify rows by the item's id and
-// summarize the item's own keys, not the wrapper's.
+// summarize the item's own keys, not the wrapper's. alice has a "name"
+// field of her own, which must not stand in for her id.
 func testSearchDataBag(t *testing.T, _ Target, c *cli) {
 	bag := createSearchBag(c, map[string]map[string]any{
-		"alice": {"role": "admin", "shell": "zsh"},
+		"alice": {"role": "admin", "shell": "zsh", "name": "Alice Smith"},
 		"bob":   {"role": "editor", "shell": "bash"},
 	})
 
@@ -292,8 +293,8 @@ func testSearchDataBag(t *testing.T, _ Target, c *cli) {
 
 	wantLines(t, "search -i", c.run("search", bag, "*:*", "-i"), "alice", "bob")
 	table := c.run("search", bag, "role:admin")
-	wantContains(t, "data bag table", table, "ID", "KEYS", "alice", "role, shell", "1 result matched")
-	if strings.Contains(table, "data_bag_item_") || strings.Contains(table, "raw_data") {
+	wantContains(t, "data bag table", table, "ID", "KEYS", "alice", "name, role, shell", "1 result matched")
+	if strings.Contains(table, "data_bag_item_") || strings.Contains(table, "raw_data") || strings.Contains(table, "Alice Smith") {
 		t.Errorf("data bag table shows the search wrapper rather than the item:\n%s", table)
 	}
 }
@@ -301,7 +302,7 @@ func testSearchDataBag(t *testing.T, _ Target, c *cli) {
 // testSearchDataBagPartial projects a data bag item's own keys.
 func testSearchDataBagPartial(t *testing.T, _ Target, c *cli) {
 	bag := createSearchBag(c, map[string]map[string]any{
-		"alice": {"role": "admin", "shell": "zsh"},
+		"alice": {"role": "admin", "shell": "zsh", "name": "Alice Smith"},
 	})
 	got := c.awaitSearch(1, bag, "id:alice", "-a", "shell")
 	var row map[string]any
@@ -312,7 +313,11 @@ func testSearchDataBagPartial(t *testing.T, _ Target, c *cli) {
 	wantEqual(t, "row shell", fmt.Sprint(row["shell"]), "zsh")
 
 	wantLines(t, "partial -i", c.run("search", bag, "id:alice", "-a", "shell", "-i"), "alice")
-	wantContains(t, "partial table", c.run("search", bag, "id:alice", "-a", "shell"), "NAME", "SHELL", "alice", "zsh")
+	partial := c.run("search", bag, "id:alice", "-a", "shell")
+	wantContains(t, "partial table", partial, "ID", "SHELL", "alice", "zsh")
+	if strings.Contains(partial, "Alice Smith") {
+		t.Errorf("partial table shows the item's name field where its id belongs:\n%s", partial)
+	}
 }
 
 // createPagingNodes creates n nodes sharing a unique attribute value and
