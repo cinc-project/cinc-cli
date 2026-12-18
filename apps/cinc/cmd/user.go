@@ -177,7 +177,9 @@ cinc user delete alice`,
 			// deleting it can lock everyone out.
 			if name == cinc.SuperuserName && !assumeYes {
 				if !confirmDeletePivotal(cmd) {
-					return nil
+					// Exit non-zero, as knife does, so a script can tell
+					// nothing was deleted. The decline is already printed.
+					return errAlreadyReported
 				}
 			}
 			if _, err := c.Users.Delete(cmd.Context(), name); err != nil {
@@ -193,19 +195,24 @@ cinc user delete alice`,
 // confirmDeletePivotal warns that "pivotal" is the server's bootstrap
 // superuser and asks for an explicit y/N confirmation. It returns true
 // only when the user clearly opts in; anything else (including the
-// empty default and non-interactive input) declines.
+// empty default and non-interactive input) declines, and the caller
+// exits non-zero.
 func confirmDeletePivotal(cmd *cobra.Command) bool {
 	out := cmd.ErrOrStderr()
 	fmt.Fprintf(out, "Warning: %q is the Cinc Server's bootstrap superuser.\n", cinc.SuperuserName)
 	fmt.Fprintln(out, "Deleting it can lock every user out of the server and is rarely what you want.")
 	fmt.Fprint(out, "Are you sure you want to delete it? [y/N] ")
-	switch strings.ToLower(readPromptLine(cmd.InOrStdin())) {
+	answer, ok := readPromptAnswer(cmd.InOrStdin())
+	switch strings.ToLower(answer) {
 	case "y", "yes":
 		return true
-	default:
-		fmt.Fprintf(out, "Aborted. %q was not deleted.\n", cinc.SuperuserName)
-		return false
 	}
+	if !ok {
+		// No input at all echoes no newline, so end the prompt's line.
+		fmt.Fprintln(out)
+	}
+	fmt.Fprintf(out, "Aborted. %q was not deleted. If you really mean to delete it, answer y, or pass --yes when there's no one to answer.\n", cinc.SuperuserName)
+	return false
 }
 
 // newUserPasswordCmd builds the `cinc user password <name>` command. The

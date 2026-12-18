@@ -442,9 +442,11 @@ func testUserNonAdminForbidden(t *testing.T, _ Target, c *cli) {
 // and with no answer on stdin (the No default) never contacts the server.
 // Only the decline path is safe to run: pivotal signs erchef's own requests.
 func testUserDeletePivotalDeclined(t *testing.T, _ Target, c *cli) {
+	// Like knife, a declined confirmation exits non-zero, with the decline
+	// as the only message.
 	r := c.exec(runOpts{}, "user", "delete", "pivotal")
-	if r.exitCode != 0 {
-		t.Fatalf("declining the pivotal delete should exit cleanly: %s", r)
+	if r.exitCode == 0 || strings.Contains(r.stderr, "Error:") {
+		t.Fatalf("declining the pivotal delete should exit non-zero with only the decline message: %s", r)
 	}
 	if !strings.Contains(r.stderr, "superuser") {
 		t.Errorf("want a superuser warning on stderr: %s", r)
@@ -455,8 +457,8 @@ func testUserDeletePivotalDeclined(t *testing.T, _ Target, c *cli) {
 	wantEqual(t, "stdout", r.stdout, "")
 
 	r = c.exec(runOpts{stdin: "n\n"}, "user", "delete", "pivotal")
-	if r.exitCode != 0 || r.stdout != "" {
-		t.Errorf("answering n should decline cleanly: %s", r)
+	if r.exitCode == 0 || r.stdout != "" {
+		t.Errorf("answering n should decline, exiting non-zero: %s", r)
 	}
 
 	if names := listUsers(c); !slices.Contains(names, "pivotal") {
