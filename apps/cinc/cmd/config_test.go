@@ -624,3 +624,37 @@ cinc_server_url = "%s/organizations/acme"
 		t.Errorf("default_secrets_provider was checked as a profile:\n%s", got)
 	}
 }
+
+// knife takes node_name as the client name when client_name isn't set, and
+// refuses a profile with both. config validate accepts the first and warns
+// about the second.
+func TestConfigValidateHandlesNodeName(t *testing.T) {
+	srv := configValidateServer(t, http.StatusOK)
+	key := writeTestKey(t)
+	cfgPath := writeValidateConfig(t, fmt.Sprintf(`
+[knife]
+node_name = "tim"
+client_key = %q
+cinc_server_url = "%s/organizations/acme"
+
+[both]
+client_name = "tim"
+node_name = "workstation"
+client_key = %q
+cinc_server_url = "%s/organizations/acme"
+`, key, srv.URL, key, srv.URL))
+
+	root := newRootCmd()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"config", "validate", cfgPath})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("cinc config validate: %v\n%s", err, out.String())
+	}
+	got := out.String()
+	for _, want := range []string{"knife profile [VALID]", "both profile [VALID]", "knife refuses a profile with both"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output should contain %q:\n%s", want, got)
+		}
+	}
+}

@@ -66,11 +66,23 @@ type Profile struct {
 	source       string
 	serverURLKey string
 
+	// bothNames records that the profile sets client_name and knife's
+	// node_name, which knife refuses. ClientName holds client_name.
+	bothNames bool
+
 	// loadErr is set when Load found a value in this profile that cinc
 	// can't use. The profile's other fields hold whatever could be read,
 	// but it isn't fit for a connection, and Profile, Validate and
 	// UpdateProfile return this error.
 	loadErr error
+}
+
+// HasClientNameAndNodeName reports whether the profile sets both
+// client_name and knife's node_name. cinc signs as client_name, the
+// canonical key, but knife refuses such a profile ("Do not specify both
+// node_name and client_name"), so config validate warns about it.
+func (p Profile) HasClientNameAndNodeName() bool {
+	return p.bothNames
 }
 
 // LoadError reports a value in the profile that cinc couldn't read, such as
@@ -86,6 +98,7 @@ type rawProfile struct {
 	ChefServerURL         string `toml:"chef_server_url,omitempty"`
 	SupermarketSite       string `toml:"supermarket_site,omitempty"`
 	ClientName            string `toml:"client_name,omitempty"`
+	NodeName              string `toml:"node_name,omitempty"`
 	ClientKey             string `toml:"client_key,omitempty"`
 	SupermarketClientName string `toml:"supermarket_client_name,omitempty"`
 	SupermarketKey        string `toml:"supermarket_key,omitempty"`
@@ -400,6 +413,12 @@ func WriteProfileWithExtras(path, name string, p Profile, extra map[string]any) 
 	if profile == nil {
 		profile = map[string]any{}
 	}
+	// A profile on disk that names its client with knife's node_name, and
+	// has no client_name, keeps that form: adding client_name beside
+	// node_name would leave a profile knife refuses.
+	_, hasNodeName := profile["node_name"]
+	_, hasClientName := profile["client_name"]
+	nodeNameForm := hasNodeName && !hasClientName
 	for key, value := range extra {
 		if !slices.Contains(managedKeys, key) {
 			profile[key] = value
@@ -430,6 +449,10 @@ func WriteProfileWithExtras(path, name string, p Profile, extra map[string]any) 
 	// which would delete it below. A profile without it stays
 	// cinc-canonical only.
 	_, shared := profile["chef_server_url"]
+	if nodeNameForm && p.ClientName != "" {
+		profile["node_name"] = p.ClientName
+		managed["client_name"] = ""
+	}
 
 	for _, key := range managedKeys {
 		if key == "chef_server_url" && shared {
@@ -541,9 +564,17 @@ func profileServerURL(p Profile) string {
 // resolveProfile turns a raw on-disk entry into a usable Profile, splitting
 // the configured server URL into a server URL and an organization name.
 func resolveProfile(rp rawProfile) Profile {
+	// chef-config takes node_name as the client name when client_name
+	// isn't set (apply_credentials). client_name is the canonical key and
+	// wins when both are set.
+	clientName := rp.ClientName
+	if clientName == "" {
+		clientName = rp.NodeName
+	}
 	p := Profile{
+		bothNames:             rp.ClientName != "" && rp.NodeName != "",
 		SupermarketSite:       rp.SupermarketSite,
-		ClientName:            rp.ClientName,
+		ClientName:            clientName,
 		KeyPath:               rp.ClientKey,
 		SupermarketClientName: rp.SupermarketClientName,
 		SupermarketKey:        rp.SupermarketKey,

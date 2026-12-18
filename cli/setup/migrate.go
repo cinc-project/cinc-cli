@@ -8,6 +8,7 @@ package setup
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"sort"
 
@@ -165,6 +166,13 @@ func MigrateChef(chefPath, cincPath string) (int, error) {
 			continue
 		}
 		extra, _ := everything[name].(map[string]any)
+		// A knife profile naming its client with node_name alone gets the
+		// canonical client_name instead, the way chef_server_url becomes
+		// cinc_server_url.
+		if _, hasClientName := extra["client_name"]; !hasClientName {
+			extra = maps.Clone(extra)
+			delete(extra, "node_name")
+		}
 		if err := config.WriteProfileWithExtras(cincPath, name, profile, extra); err != nil {
 			return 0, err
 		}

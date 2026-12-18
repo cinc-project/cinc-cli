@@ -467,3 +467,25 @@ func TestMigrateChefSSLVerifyMode(t *testing.T) {
 		}
 	}
 }
+
+// A knife profile naming its client with node_name migrates to the
+// canonical client_name.
+func TestMigrateChefMapsNodeNameToClientName(t *testing.T) {
+	chefPath := writeChefCredentials(t, `
+[default]
+chef_server_url = "https://chef.example.com/organizations/acme"
+node_name       = "tim"
+client_key      = "/keys/tim.pem"
+`)
+	cincPath := filepath.Join(t.TempDir(), "credentials")
+	if _, err := MigrateChef(chefPath, cincPath); err != nil {
+		t.Fatalf("MigrateChef: %v", err)
+	}
+	var got map[string]map[string]any
+	if _, err := toml.DecodeFile(cincPath, &got); err != nil {
+		t.Fatal(err)
+	}
+	if def := got["default"]; def["client_name"] != "tim" || def["node_name"] != nil {
+		t.Errorf("default = %v, want client_name tim and no node_name", def)
+	}
+}
