@@ -32,7 +32,9 @@ func newPolicyPushCmd() *cobra.Command {
 		Example: `Deploy ./Policyfile.lock.json to a policy group, uploading its cookbooks.
 cinc policy push prod
 Deploy a specific lock file.
-cinc policy push prod Policyfile.lock.json`,
+cinc policy push prod Policyfile.lock.json
+Deploy the lock of a Policyfile (web.rb means web.lock.json).
+cinc policy push prod web.rb`,
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			format, err := resolveFormat(cmd)
@@ -222,14 +224,18 @@ func resolvePushArchivePath(arg string) (string, error) {
 }
 
 // loadPolicyLock reads the Policyfile lock at path, explaining a missing
-// one: what a lock is and the command that writes it.
+// one: what a lock is and the command that writes it. Like chef, it takes a
+// Policyfile in place of its lock: web.rb means the web.lock.json beside it.
 func loadPolicyLock(path string) (*cinc.PolicyRevision, []byte, error) {
+	if strings.HasSuffix(path, ".rb") {
+		path = lockPathFor(path)
+	}
 	lock, data, err := cinc.LoadPolicyfileLock(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		prog := progname.Get()
 		return nil, nil, &explainedError{err: err, msg: fmt.Sprintf("we couldn't find a Policyfile lock at %s.\n\n"+
-			"A lock (Policyfile.lock.json) records the exact version of every cookbook a policy uses, and it's what gets deployed. "+
-			"`%s policy install` writes one next to your Policyfile.rb, so run that first, or pass the path of a lock you already have",
+			"A lock records the exact version of every cookbook a policy uses, and it's what gets deployed. "+
+			"`%s policy install` writes one next to your Policyfile, named after it (web.rb gets web.lock.json), so run that first, or pass the path of a lock you already have",
 			path, prog)}
 	}
 	return lock, data, err

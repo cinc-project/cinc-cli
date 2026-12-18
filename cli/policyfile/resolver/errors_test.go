@@ -36,7 +36,7 @@ func writeJSONCookbook(t *testing.T, dir, name, version string, deps map[string]
 
 func resolveErr(t *testing.T, eval *rubyeval.EvaluatedPolicy, dir string) error {
 	t.Helper()
-	_, err := Resolve(context.Background(), nil, eval, []byte("{}"), dir)
+	_, err := Resolve(context.Background(), nil, eval, []byte("{}"), dir, dir)
 	if err == nil {
 		t.Fatal("Resolve succeeded, want an error")
 	}

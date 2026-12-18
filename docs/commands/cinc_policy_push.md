@@ -20,6 +20,12 @@ Deploy a specific lock file.
 cinc policy push prod Policyfile.lock.json
 ```
 
+Deploy the lock of a Policyfile (web.rb means web.lock.json).
+
+```bash
+cinc policy push prod web.rb
+```
+
 ### Options
 
 ```

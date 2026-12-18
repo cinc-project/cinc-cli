@@ -4,7 +4,9 @@ Resolve a Policyfile.rb and write a push-ready lock
 
 ### Synopsis
 
-Resolve a Policyfile.rb into a push-ready Policyfile.lock.json.
+Resolve a Policyfile.rb into a push-ready lock. The lock is written
+beside the Policyfile and named after it, as chef does: Policyfile.rb
+gets Policyfile.lock.json, and web.rb gets web.lock.json.
 
 cinc runs your Policyfile through an embedded CRuby engine (CRuby
 compiled to WebAssembly, run with no system Ruby and no CGo), so any
@@ -16,7 +18,7 @@ caches it; later runs are offline.
 cinc then resolves your cookbooks: it reads each cookbook's metadata,
 solves versions against every `depends` and the constraints in your
 Policyfile, and computes the same content identifiers chef does. The
-resulting Policyfile.lock.json is byte-for-byte compatible with what
+resulting lock is byte-for-byte compatible with what
 `chef install` writes, so you can `cinc policy push` it straight to a
 Cinc/Chef Infra Server.
 
@@ -35,6 +37,12 @@ Resolve ./Policyfile.rb and write ./Policyfile.lock.json.
 cinc policy install
 ```
 
+Resolve policyfiles/web.rb and write policyfiles/web.lock.json.
+
+```bash
+cinc policy install policyfiles/web.rb
+```
+
 Resolve a specific Policyfile and print a summary as JSON.
 
 ```bash
@@ -45,7 +53,7 @@ cinc policy install path/to/Policyfile.rb --format json
 
 ```
   -h, --help[=true|false]   help for install
-      --output string       write the lock to this path instead of ./Policyfile.lock.json
+      --output string       write the lock to this path instead of the Policyfile's name with .lock.json (Policyfile.lock.json for Policyfile.rb)
 ```
 
 ### Options inherited from parent commands

@@ -36,9 +36,10 @@ type cookbookInfo struct {
 // loadPathCookbook resolves a `cookbook "name", path: "..."` declaration: it
 // reads the cookbook's metadata (metadata.json if present, else metadata.rb via
 // the embedded Ruby engine) and records the on-disk directory plus the lock's
-// source / source_options, computed relative to the Policyfile directory the
-// way chef's CookbookOmnifetch::PathLocation does.
-func loadPathCookbook(ctx context.Context, eng *rubyeval.Engine, policyfileDir, name, declaredPath string) (*cookbookInfo, error) {
+// source / source_options, computed relative to the lock's directory the way
+// chef's CookbookOmnifetch::PathLocation computes them relative to the
+// Policyfile's (chef's lock always sits beside the Policyfile).
+func loadPathCookbook(ctx context.Context, eng *rubyeval.Engine, policyfileDir, lockDir, name, declaredPath string) (*cookbookInfo, error) {
 	abs := declaredPath
 	if !filepath.IsAbs(abs) {
 		abs = filepath.Join(policyfileDir, declaredPath)
@@ -59,7 +60,7 @@ func loadPathCookbook(ctx context.Context, eng *rubyeval.Engine, policyfileDir, 
 			name, declaredPath, absOr(abs))
 	}
 
-	rel, err := filepath.Rel(policyfileDir, abs)
+	rel, err := filepath.Rel(absOr(lockDir), absOr(abs))
 	if err != nil {
 		rel = declaredPath
 	}

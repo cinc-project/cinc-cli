@@ -423,3 +423,22 @@ func TestPolicyExportResolvesTheServerOnlyWhenTheLockNeedsIt(t *testing.T) {
 		}
 	})
 }
+
+// TestPolicyExportAcceptsThePolicyfile takes the Policyfile in place of its
+// lock, as chef's push and export do: Policyfile.rb means the
+// Policyfile.lock.json beside it.
+func TestPolicyExportAcceptsThePolicyfile(t *testing.T) {
+	lockPath := writePolicyLockFixture(t)
+	pf := strings.TrimSuffix(lockPath, ".lock.json") + ".rb"
+	destDir := filepath.Join(t.TempDir(), "bundle")
+
+	root := newRootCmd()
+	root.SetOut(&bytes.Buffer{})
+	root.SetArgs([]string{"policy", "export", pf, destDir, "--config", writeCreateConfig(t, "http://127.0.0.1:0")})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("cinc policy export %s: %v", pf, err)
+	}
+	if _, err := os.Stat(filepath.Join(destDir, "Policyfile.lock.json")); err != nil {
+		t.Errorf("exported lock missing: %v", err)
+	}
+}
