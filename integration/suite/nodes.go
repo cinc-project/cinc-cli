@@ -214,6 +214,21 @@ func testNodeTags(t *testing.T, _ Target, c *cli) {
 		return got
 	}
 
+	// Removing a tag from a node with no tags changes nothing, so it sends
+	// no PUT: a full-node save could overwrite a concurrent chef-client run.
+	// (chef-zero stores a new node with "tags": [], the others with none.)
+	normalAttrs := func() string {
+		t.Helper()
+		var n map[string]any
+		c.json(&n, "node", "show", name)
+		return fmt.Sprint(n["normal"])
+	}
+	before := normalAttrs()
+	if out := c.run("node", "tag", "remove", name, "ghost"); !strings.Contains(out, "nothing to change") {
+		t.Errorf("tag remove on an untagged node = %q, want nothing to change", out)
+	}
+	wantEqual(t, "normal attributes after removing a tag from an untagged node", normalAttrs(), before)
+
 	c.run("node", "tag", "add", name, "prod,primary")
 	wantSlice(t, "after add", tags(), []string{"primary", "prod"})
 	if human := c.run("node", "tag", "list", name); !strings.Contains(human, "prod") || !strings.Contains(human, "primary") {
@@ -222,6 +237,10 @@ func testNodeTags(t *testing.T, _ Target, c *cli) {
 
 	c.run("node", "tag", "remove", name, "primary")
 	wantSlice(t, "after remove", tags(), []string{"prod"})
+	if out := c.run("node", "tag", "remove", name, "ghost"); !strings.Contains(out, "nothing to change") {
+		t.Errorf("tag remove of an absent tag = %q, want nothing to change", out)
+	}
+	wantSlice(t, "after removing an absent tag", tags(), []string{"prod"})
 
 	c.run("node", "tag", "set", name, "alpha,beta")
 	wantSlice(t, "after set", tags(), []string{"alpha", "beta"})
