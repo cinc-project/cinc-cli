@@ -65,7 +65,17 @@ type Profile struct {
 	name         string
 	source       string
 	serverURLKey string
+
+	// loadErr is set when Load found a value in this profile that cinc
+	// can't use. The profile's other fields hold whatever could be read,
+	// but it isn't fit for a connection, and Profile, Validate and
+	// UpdateProfile return this error.
+	loadErr error
 }
+
+// LoadError reports a value in the profile that cinc couldn't read, such as
+// a Chef secrets-provider reference, or nil when the whole profile loaded.
+func (p Profile) LoadError() error { return p.loadErr }
 
 // rawProfile is the on-disk shape of one credentials section. Both the
 // chef-prefixed key names knife writes and their cinc-prefixed equivalents
@@ -131,6 +141,9 @@ func (p Profile) Validate() error {
 // ValidateIdentity reports whether the profile has the fields needed to sign
 // requests that target a Cinc Server organization.
 func (p Profile) ValidateIdentity() error {
+	if p.loadErr != nil {
+		return p.loadErr
+	}
 	switch {
 	case p.ClientName == "":
 		return p.missingClientNameError()
@@ -163,6 +176,9 @@ func (p Profile) SupermarketIdentity() (name, keyPath string) {
 // supermarket_client_name/supermarket_key overrides and their fallback to
 // client_name/client_key.
 func (p Profile) ValidateSupermarketIdentity() error {
+	if p.loadErr != nil {
+		return p.loadErr
+	}
 	name, keyPath := p.SupermarketIdentity()
 	if name == "" || keyPath == "" {
 		return p.missingSupermarketIdentityError()
@@ -213,19 +229,74 @@ func DefaultPath() (string, error) {
 }
 
 // Load reads and parses the credentials file at path. Each top-level TOML
-// section becomes a named profile.
+// table becomes a named profile.
+//
+// Load reads a file the way chef-config does, so a file shared with knife
+// works in both. A setting outside any profile (knife's `editor = "vim"`)
+// and the global tables chef-config reserves (default_secrets_provider) are
+// not profiles and are skipped. A profile holding a value cinc can't use,
+// such as a Chef secrets-provider reference, is still loaded but carries
+// that problem, which Profile, Validate and UpdateProfile report; the other
+// profiles in the file keep working. The one thing that fails the whole
+// file, besides bad TOML, is a setting cinc reads for a profile (client_name,
+// client_key, ...) written above the first profile header: that is almost
+// always a missing [default] line.
 func Load(path string) (*Config, error) {
-	var raw map[string]rawProfile
-	if _, err := toml.DecodeFile(path, &raw); err != nil {
+	var top map[string]toml.Primitive
+	md, err := toml.DecodeFile(path, &top)
+	if err != nil {
 		return nil, loadError(path, err)
 	}
-	cfg := &Config{Profiles: make(map[string]Profile, len(raw)), path: path}
-	for name, rp := range raw {
+	cfg := &Config{Profiles: make(map[string]Profile, len(top)), path: path}
+	for name, prim := range top {
+		if md.Type(name) != "Hash" {
+			if slices.Contains(managedKeys, name) {
+				return nil, loadError(path, strayKeyError(path, name))
+			}
+			continue
+		}
+		if slices.Contains(globalTables, name) {
+			continue
+		}
+		var rp rawProfile
+		decodeErr := unsupportedValue(md, name)
+		if decodeErr == nil {
+			decodeErr = md.PrimitiveDecode(prim, &rp)
+		}
 		p := resolveProfile(rp)
 		p.name, p.source = name, path
+		if decodeErr != nil {
+			p.loadErr = p.unreadableError(decodeErr)
+		}
 		cfg.Profiles[name] = p
 	}
 	return cfg, nil
+}
+
+// globalTables are the top-level tables chef-config reads as global
+// settings rather than as profiles (GLOBAL_CONFIG_HASHES in
+// chef-config/mixin/credentials.rb).
+var globalTables = []string{"default_secrets_provider"}
+
+// unsupportedValue reports a key cinc reads in profile name that holds a
+// Chef secrets-provider reference (`client_key = { secret = "..." }`)
+// instead of a value. cinc can't fetch secrets, so the profile can't be
+// used; see secretsProviderError.
+func unsupportedValue(md toml.MetaData, name string) error {
+	for _, key := range managedKeys {
+		if md.Type(name, key) == "Hash" {
+			return &secretsProviderError{key: key}
+		}
+	}
+	return nil
+}
+
+// secretsProviderError marks a profile key that holds a secrets-provider
+// reference.
+type secretsProviderError struct{ key string }
+
+func (e *secretsProviderError) Error() string {
+	return e.key + " is a secrets-provider reference"
 }
 
 // managedKeys are the credentials keys cinc itself owns. WriteProfile sets or
@@ -268,6 +339,10 @@ func UpdateProfile(path, name string, mutate func(*Profile) error) error {
 	existing := Profile{}
 	if cfg, err := Load(path); err == nil {
 		if p, ok := cfg.Profiles[name]; ok {
+			// Rewriting would replace the values we couldn't read.
+			if p.loadErr != nil {
+				return p.loadErr
+			}
 			existing = p
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -304,8 +379,13 @@ func WriteProfileWithExtras(path, name string, p Profile, extra map[string]any) 
 	}
 	// Decode into an untyped map so keys cinc does not model survive the
 	// round trip rather than being silently dropped on re-encode.
-	raw := map[string]map[string]any{}
+	// Settings outside any profile (knife's editor, chef's
+	// default_secrets_provider table) are carried across as they are.
+	raw := map[string]any{}
 	if _, err := os.Stat(path); err == nil {
+		if _, err := Load(path); err != nil {
+			return err
+		}
 		if _, err := toml.DecodeFile(path, &raw); err != nil {
 			return loadError(path, err)
 		}
@@ -313,7 +393,10 @@ func WriteProfileWithExtras(path, name string, p Profile, extra map[string]any) 
 		return fmt.Errorf("we couldn't check the credentials file at %s (%w). Make sure you can read the folder it's in, or pass --config to use a different file.", path, err)
 	}
 
-	profile := raw[name]
+	profile, _ := raw[name].(map[string]any)
+	if _, taken := raw[name]; slices.Contains(globalTables, name) || (taken && profile == nil) {
+		return fmt.Errorf("%q is already used in %s for a setting that isn't a profile, so we can't save a profile under that name. Pick another name with --profile.", name, path)
+	}
 	if profile == nil {
 		profile = map[string]any{}
 	}
@@ -362,7 +445,28 @@ func WriteProfileWithExtras(path, name string, p Profile, extra map[string]any) 
 		}
 	}
 	raw[name] = profile
+	return writeFile(path, raw)
+}
 
+// WriteEntry sets the top-level key in the credentials file at path to
+// value, verbatim, creating the file if needed. It is for carrying across
+// what cinc doesn't model as a profile: first-run migration copies knife's
+// top-level settings (editor, default_secrets_provider) and any profile
+// cinc can't read this way, so the migrated file still holds them.
+func WriteEntry(path, key string, value any) error {
+	raw := map[string]any{}
+	if _, err := os.Stat(path); err == nil {
+		if _, err := toml.DecodeFile(path, &raw); err != nil {
+			return loadError(path, err)
+		}
+	}
+	raw[key] = value
+	return writeFile(path, raw)
+}
+
+// writeFile encodes raw as the credentials file at path, private to the
+// user.
+func writeFile(path string, raw map[string]any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("we couldn't create the folder for your credentials file, %s (%w). Make sure you can write there, or pass --config to save the file somewhere else.", filepath.Dir(path), err)
 	}
@@ -482,6 +586,9 @@ func (c *Config) Profile(name string) (Profile, error) {
 	if !ok {
 		return Profile{}, c.unknownProfileError(name, envVar)
 	}
+	if p.loadErr != nil {
+		return Profile{}, p.loadErr
+	}
 	return p, nil
 }
 
@@ -514,6 +621,14 @@ func validateProfile(name string, p Profile) []ValidationIssue {
 	var issues []ValidationIssue
 	add := func(field, message string) {
 		issues = append(issues, ValidationIssue{Profile: name, Field: field, Message: message})
+	}
+	if p.loadErr != nil {
+		field := profileErrorKey(p.loadErr)
+		if sp, ok := errors.AsType[*secretsProviderError](p.loadErr); ok {
+			field = sp.key
+		}
+		add(field, p.loadErr.Error())
+		return issues
 	}
 	if p.ClientName == "" {
 		add("client_name", "client_name is required")

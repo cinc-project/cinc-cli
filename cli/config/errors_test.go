@@ -210,8 +210,12 @@ func TestLoadSyntaxErrorNamesTheLineAndShowsTheFormat(t *testing.T) {
 func TestLoadTypeErrorNamesTheLine(t *testing.T) {
 	path := writeConfig(t, "[default]\nclient_name = 5\n")
 
-	_, err := Load(path)
-	assertMessage(t, err, "we couldn't read", path, "line 2", "client_name")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	_, err = cfg.Profile("default")
+	assertMessage(t, err, "we can't use", path, "line 2", "client_name")
 }
 
 func TestWriteProfileOverMalformedFileExplains(t *testing.T) {

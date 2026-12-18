@@ -318,7 +318,12 @@ func TestLoadNamesAnUnreadableFile(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := writeConfig(t, body)
-			_, err := Load(path)
+			// A wrong type fails only its profile, so it surfaces when the
+			// profile is picked rather than from Load itself.
+			cfg, err := Load(path)
+			if err == nil {
+				_, err = cfg.Profile("default")
+			}
 			if err == nil || !strings.Contains(err.Error(), path) {
 				t.Errorf("Load = %v, want an error naming %s", err, path)
 			}

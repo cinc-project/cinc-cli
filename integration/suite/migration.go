@@ -255,3 +255,32 @@ func testMigrationUnusableChefFile(t *testing.T, tgt Target, c *cli) {
 		b.run("node", "list")
 	}
 }
+
+// testMigrationChef19Extras migrates a knife file using what Chef 19 added
+// to the credentials file: a setting outside any profile, the global
+// default_secrets_provider table, and a profile whose key comes from a
+// secrets provider. chef-config reads all of it, so the migration has to go
+// through, the profiles cinc can read have to work, and the secrets profile
+// has to explain why cinc can't use it instead of breaking the others.
+func testMigrationChef19Extras(t *testing.T, tgt Target, c *cli) {
+	b := behBareCLI(c)
+	behChefCredentials(t, b, "")
+	chefPath := filepath.Join(b.home, ".chef", "credentials")
+	writeFile(t, chefPath, "editor = \"vim\"\n\n[default_secrets_provider]\nname = \"hashicorp-vault\"\n\n"+
+		behReadFile(t, chefPath)+
+		fmt.Sprintf("\n[prod]\nchef_server_url = %q\nclient_name = %q\nclient_key = { secret = \"kv/admin\", field = \"key\" }\n", b.orgURL(tgt.Org), tgt.Admin))
+
+	migrateOnFirstRun(t, b)
+
+	written := behReadFile(t, b.credentialsPath())
+	for _, want := range []string{`editor = "vim"`, "[default_secrets_provider]", `secret = "kv/admin"`} {
+		if !strings.Contains(written, want) {
+			t.Errorf("migration should carry %s across:\n%s", want, written)
+		}
+	}
+	b.run("node", "list")
+	r := b.fail("node", "list", "--profile", "prod")
+	if !strings.Contains(r.stderr, `"prod" profile`) || !strings.Contains(r.stderr, "secrets provider") {
+		t.Errorf("the secrets-provider profile should say why it can't be used: %s", r)
+	}
+}

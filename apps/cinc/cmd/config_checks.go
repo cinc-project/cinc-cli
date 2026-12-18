@@ -271,6 +271,14 @@ func runConfigChecks(ctx context.Context, path string, cfg *config.Config) confi
 	for _, name := range names {
 		p := cfg.Profiles[name]
 		pr := profileResult{Name: name, Valid: true}
+		// A profile Load could only partly read would fail every check
+		// below for a reason they can't see; report the one that matters.
+		if err := p.LoadError(); err != nil {
+			pr.Valid = false
+			pr.Checks = []checkResult{{Name: "Profile settings can be read", Detail: err.Error()}}
+			result.Profiles = append(result.Profiles, pr)
+			continue
+		}
 		for _, def := range profileChecks {
 			if def.applies != nil && !def.applies(p) {
 				continue
