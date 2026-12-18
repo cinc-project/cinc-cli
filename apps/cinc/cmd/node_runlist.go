@@ -22,6 +22,10 @@ type nodeListField struct {
 	get   func(*cinc.Node) []string
 	// change applies each mutating verb (add, remove, set) to a node.
 	change map[string]func(n *cinc.Node, entries []string)
+	// validate, if set, checks the entries given to add and set before any
+	// request. remove skips it, so a malformed entry already on the node
+	// can still be removed.
+	validate func(entries []string) error
 	// shorts and examples hold each verb's help, list included.
 	shorts, examples map[string]string
 	// now and same report the list after a change and after a no-op. Each
@@ -37,10 +41,11 @@ type nodeListField struct {
 // way the Chef Server stores them, so a bare "nginx" means "recipe[nginx]".
 func newNodeRunListCmd() *cobra.Command {
 	return newNodeListFieldCmd(nodeListField{
-		use:   "run-list",
-		short: "List, add, remove, or set a node's run list",
-		entry: "<entry>",
-		get:   func(n *cinc.Node) []string { return n.RunList },
+		use:      "run-list",
+		short:    "List, add, remove, or set a node's run list",
+		entry:    "<entry>",
+		get:      func(n *cinc.Node) []string { return n.RunList },
+		validate: validateRunList,
 		change: map[string]func(*cinc.Node, []string){
 			"add":    func(n *cinc.Node, items []string) { n.AddRunListItems(items...) },
 			"remove": func(n *cinc.Node, items []string) { n.RemoveRunListItems(items...) },
@@ -86,11 +91,16 @@ func newNodeListFieldCmd(f nodeListField) *cobra.Command {
 				if err != nil {
 					return err
 				}
+				name, entries := args[0], gatherCSVArgs(args[1:])
+				if f.validate != nil && verb != "remove" {
+					if err := f.validate(entries); err != nil {
+						return err
+					}
+				}
 				c, err := resolveClient(cmd)
 				if err != nil {
 					return err
 				}
-				name, entries := args[0], gatherCSVArgs(args[1:])
 				node, changed, err := c.Nodes.Modify(cmd.Context(), name, func(n *cinc.Node) error {
 					f.change[verb](n, entries)
 					return nil
@@ -146,6 +156,18 @@ func (f nodeListField) emit(cmd *cobra.Command, format printer.Format, name stri
 		return nil
 	}
 	fmt.Fprintf(out, msg, name, strings.Join(entries, ", "))
+	return nil
+}
+
+// validateRunList checks each run-list entry the way the server will, so a
+// typo like "role[web" is reported by name before any request instead of
+// coming back as the server's generic 400.
+func validateRunList(entries []string) error {
+	for _, e := range entries {
+		if err := cinc.ValidateRunListItem(e); err != nil {
+			return fmt.Errorf("we can't use that run list: %s. Fix that entry and run the command again", strings.TrimPrefix(err.Error(), "cinc: "))
+		}
+	}
 	return nil
 }
 

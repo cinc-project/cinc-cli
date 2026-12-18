@@ -19,6 +19,7 @@ var nodeFamily = family{cases: []testCase{
 	{"nodes/edit-missing", []string{"node edit"}, testNodeEditMissing},
 	{"nodes/already-exists", []string{"node create"}, testNodeAlreadyExists},
 	{"nodes/run-list", []string{"node run-list set", "node run-list add", "node run-list remove", "node run-list list"}, testNodeRunList},
+	{"nodes/run-list-invalid", []string{"node run-list set", "node run-list add", "node create"}, testNodeRunListInvalid},
 	{"nodes/tags", []string{"node tag add", "node tag list", "node tag remove", "node tag set"}, testNodeTags},
 	{"nodes/status", []string{"node status"}, testNodeStatus},
 	{"nodes/environment-set", []string{"node environment-set"}, testNodeEnvironmentSet},
@@ -201,6 +202,23 @@ func testNodeRunList(t *testing.T, _ Target, c *cli) {
 	var entries []string
 	c.json(&entries, "node", "run-list", "list", name)
 	wantSlice(t, "run-list list --format json", entries, []string{"recipe[base]", "recipe[ntp]"})
+}
+
+// testNodeRunListInvalid checks that a malformed run-list entry is refused
+// with a message naming it, and that nothing changes on the server.
+func testNodeRunListInvalid(t *testing.T, _ Target, c *cli) {
+	name := uniqueName(t, "node")
+	createNode(c, name)
+	c.run("node", "run-list", "set", name, "recipe[base]")
+
+	for _, verb := range []string{"add", "set"} {
+		wantStderr(t, c.fail("node", "run-list", verb, name, "role[web"), `"role[web"`)
+		wantSlice(t, "run list after an invalid "+verb, showNode(c, name).RunList, []string{"recipe[base]"})
+	}
+
+	ghost := uniqueName(t, "node")
+	wantStderr(t, c.fail("node", "create", ghost, "--run-list", "recipe[base],role[web"), `"role[web"`)
+	wantNotFound(t, c.fail("node", "show", ghost))
 }
 
 func testNodeTags(t *testing.T, _ Target, c *cli) {

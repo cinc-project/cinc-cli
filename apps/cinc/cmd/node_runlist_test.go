@@ -221,3 +221,46 @@ func TestNodeRunListReportsServerState(t *testing.T) {
 		t.Errorf("output = %q, want %q", out, want)
 	}
 }
+
+// A malformed run-list entry is refused before any request, with a message
+// naming the entry, instead of the server's generic 400.
+func TestNodeRunListRejectsInvalidEntryBeforeRequest(t *testing.T) {
+	for _, args := range [][]string{
+		{"node", "run-list", "add", "web01", "recipe[base]", "role[web"},
+		{"node", "run-list", "set", "web01", "recipe[base],role[web"},
+		{"node", "create", "web01", "--run-list", "recipe[base],role[web"},
+	} {
+		t.Run(strings.Join(args[:3], " "), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				t.Errorf("request sent for an invalid run list: %s %s", r.Method, r.URL.Path)
+			}))
+			t.Cleanup(srv.Close)
+
+			root := newRootCmd()
+			root.SetOut(&bytes.Buffer{})
+			root.SetErr(&bytes.Buffer{})
+			root.SetArgs(append(args, "--config", writeNodeConfig(t, srv.URL)))
+			err := root.Execute()
+			if err == nil {
+				t.Fatal("expected an error for role[web")
+			}
+			if msg := err.Error(); !strings.Contains(msg, `"role[web"`) || strings.HasPrefix(msg, "cinc:") {
+				t.Errorf("error = %q, want it to name the bad entry", msg)
+			}
+		})
+	}
+}
+
+// Removing an entry needs no validation: a malformed entry already on the
+// node must still be removable.
+func TestNodeRunListRemoveAcceptsAnyEntry(t *testing.T) {
+	var gotPut cinc.Node
+	current := cinc.Node{Name: "web01", RunList: []string{"recipe[base]", "bad entry"}}
+	srv := nodeItemServer(t, "web01", current, &gotPut)
+	root := newRootCmd()
+	root.SetOut(&bytes.Buffer{})
+	root.SetArgs([]string{"node", "run-list", "remove", "web01", "bad entry", "--config", writeNodeConfig(t, srv.URL)})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("node run-list remove: %v", err)
+	}
+}

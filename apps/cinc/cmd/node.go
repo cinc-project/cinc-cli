@@ -80,6 +80,9 @@ cinc node create web01 --file web01.json`,
 			if policyName != "" && (cmd.Flags().Changed("run-list") || cmd.Flags().Changed("environment")) {
 				return fmt.Errorf("--policy-name/--policy-group cannot be combined with --run-list or --environment (use a run-list/environment or a Policyfile, not both)")
 			}
+			if err := validateRunList(splitCSV(runList)); err != nil {
+				return err
+			}
 			c, err := resolveClient(cmd)
 			if err != nil {
 				return err
