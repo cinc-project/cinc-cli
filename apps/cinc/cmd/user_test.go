@@ -290,10 +290,12 @@ func TestUserDeletePivotalConfirmed(t *testing.T) {
 	}
 }
 
-// Answering "no" (or pressing Enter for the No default) aborts without
-// touching the server, and exits cleanly with no error.
+// Answering "no", pressing Enter for the No default, or having no input at
+// all aborts without touching the server. Like knife, a declined
+// confirmation exits non-zero, so a script can tell nothing was deleted;
+// the decline message is the only error printed.
 func TestUserDeletePivotalDeclined(t *testing.T) {
-	for _, answer := range []string{"n\n", "\n"} {
+	for _, answer := range []string{"n\n", "\n", ""} {
 		var deleted bool
 		cfgPath := userDeletePivotalServer(t, &deleted)
 
@@ -304,14 +306,17 @@ func TestUserDeletePivotalDeclined(t *testing.T) {
 		root.SetIn(strings.NewReader(answer))
 		root.SetArgs([]string{"user", "delete", "pivotal", "--config", cfgPath})
 
-		if err := root.Execute(); err != nil {
-			t.Fatalf("answer %q: expected clean exit, got %v", answer, err)
+		if err := executeRoot(root); err == nil {
+			t.Errorf("answer %q: declining should exit non-zero", answer)
 		}
 		if deleted {
 			t.Errorf("answer %q: server saw a delete despite declining", answer)
 		}
 		if out.String() != "" {
 			t.Errorf("answer %q: expected no success output, got %q", answer, out.String())
+		}
+		if got := errBuf.String(); !strings.Contains(got, `"pivotal" was not deleted`) || !strings.Contains(got, "--yes") || strings.Contains(got, "Error:") {
+			t.Errorf("answer %q: want only the decline message, naming --yes, on stderr, got %q", answer, got)
 		}
 	}
 }
