@@ -109,13 +109,21 @@ func newUserCreateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "create <name>",
 		Short: "Create a user on the server",
+		Long: `Create a user on the server. The server needs an email address and a
+password for every user: pass them with --email and --password, or leave
+out --password to be prompted for it. The display name defaults to the
+username.`,
 		Example: `Create a user; the server generates the key, written to a file.
-cinc user create alice --email alice@example.com --first-name Alice --last-name Smith --key-file alice.pem
+cinc user create alice --email alice@example.com --password 'pick-a-good-one' --first-name Alice --last-name Smith --key-file alice.pem
 
-Register a public key you already have; the server generates no key.
-cinc user create alice --email alice@example.com --public-key alice.pub`,
+Register a public key you already have; the server generates no key. You're prompted for the password.
+cinc user create alice --email alice@example.com --display-name "Alice Smith" --public-key alice.pub`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if flags.displayName == "" {
+				// The server requires one; knife uses the username too.
+				flags.displayName = args[0]
+			}
 			req := &cinc.User{
 				Username:    args[0],
 				DisplayName: flags.displayName,
@@ -135,9 +143,22 @@ cinc user create alice --email alice@example.com --public-key alice.pub`,
 			if err := checkKeyFileDest("--key-file", flags.keyFile); err != nil {
 				return err
 			}
+			const unchanged = "We checked before asking the server for anything, so nothing has changed yet."
+			if req.Email == "" {
+				return fmt.Errorf("the server needs an email address for every user, so we didn't create %q. Pass one with --email. %s", req.Username, unchanged)
+			}
 			c, err := resolveClient(cmd)
 			if err != nil {
 				return err
+			}
+			if req.Password == "" {
+				// Prompt on stderr: stdout may carry the private key.
+				if req.Password, err = components.PromptPassword(cmd.InOrStdin(), cmd.ErrOrStderr(), fmt.Sprintf("Password for %s", req.Username)); err != nil {
+					return err
+				}
+			}
+			if req.Password == "" {
+				return fmt.Errorf("the server needs a password for every user, so we didn't create %q. Type one at the prompt, or pass it with --password. %s", req.Username, unchanged)
 			}
 			created, _, err := c.Users.Create(cmd.Context(), req)
 			if err != nil {
@@ -148,11 +169,11 @@ cinc user create alice --email alice@example.com --public-key alice.pub`,
 		},
 	}
 	cmd.Flags().StringVar(&flags.email, "email", "", "user's email address")
-	cmd.Flags().StringVar(&flags.displayName, "display-name", "", "user's display name")
+	cmd.Flags().StringVar(&flags.displayName, "display-name", "", "user's display name (default: the username)")
 	cmd.Flags().StringVar(&flags.firstName, "first-name", "", "user's first name")
 	cmd.Flags().StringVar(&flags.middleName, "middle-name", "", "user's middle name")
 	cmd.Flags().StringVar(&flags.lastName, "last-name", "", "user's last name")
-	cmd.Flags().StringVar(&flags.password, "password", "", "user's initial password")
+	cmd.Flags().StringVar(&flags.password, "password", "", "user's initial password (prompted for if omitted)")
 	cmd.Flags().StringVarP(&flags.keyFile, "key-file", "f", "", "write the generated private key to this file instead of stdout")
 	cmd.Flags().StringVar(&flags.publicKeyFile, "public-key", "", "path to a PEM public key; the server will not generate a key pair")
 	return cmd

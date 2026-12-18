@@ -135,7 +135,7 @@ client_key      = %q
 	var buf bytes.Buffer
 	root.SetOut(&buf)
 	root.SetArgs([]string{"user", "create", "anna",
-		"--email", "anna@example.test", "--display-name", "Anna Admin",
+		"--email", "anna@example.test", "--display-name", "Anna Admin", "--password", "s3cret-pw",
 		"--config", cfgPath})
 
 	if err := root.Execute(); err != nil {
@@ -178,7 +178,7 @@ client_key      = %q
 	root := newRootCmd()
 	var buf bytes.Buffer
 	root.SetOut(&buf)
-	root.SetArgs([]string{"user", "create", "anna", "--key-file", keyPath, "--config", cfgPath})
+	root.SetArgs([]string{"user", "create", "anna", "--email", "anna@example.test", "--password", "s3cret-pw", "--key-file", keyPath, "--config", cfgPath})
 
 	if err := root.Execute(); err != nil {
 		t.Fatalf("cinc user create: %v", err)
@@ -540,5 +540,90 @@ client_key      = %q
 	}
 	if gotPut.Username != "alice" || gotPut.DisplayName != "From File" {
 		t.Errorf("PUT body = %+v, want username=alice display_name=From File", gotPut)
+	}
+}
+
+// userCreateRecorder serves POST /users, recording the body it was sent.
+func userCreateRecorder(t *testing.T, posted *map[string]any) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/users" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		_ = json.NewDecoder(r.Body).Decode(posted)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"chef_key": map[string]string{"private_key": "PRIVATE-KEY-PEM\n"},
+		})
+	}))
+	t.Cleanup(srv.Close)
+	return writeCreateConfig(t, srv.URL)
+}
+
+// erchef refuses a user without display_name ("Field 'display_name'
+// missing"), so like knife the display name defaults to the username.
+func TestUserCreateDefaultsDisplayNameToUsername(t *testing.T) {
+	var posted map[string]any
+	cfg := userCreateRecorder(t, &posted)
+	root := newRootCmd()
+	root.SetOut(new(bytes.Buffer))
+	root.SetArgs([]string{"user", "create", "anna", "--email", "anna@example.test", "--password", "s3cret-pw",
+		"--key-file", filepath.Join(t.TempDir(), "anna.pem"), "--config", cfg})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("cinc user create: %v", err)
+	}
+	if posted["display_name"] != "anna" {
+		t.Errorf("display_name = %v, want the username", posted["display_name"])
+	}
+}
+
+// erchef also requires email and password ("Field 'email' missing",
+// "Field 'password' missing", even with --public-key), so they're checked
+// before anything reaches the server.
+func TestUserCreateRequiresEmailAndPasswordBeforeTheServer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+	}))
+	defer srv.Close()
+	cfg := writeCreateConfig(t, srv.URL)
+	for _, tc := range []struct {
+		args  []string
+		wants []string
+	}{
+		{[]string{"--password", "s3cret-pw"}, []string{"--email", `"anna"`, "nothing has changed"}},
+		{[]string{"--email", "anna@example.test"}, []string{"--password", `"anna"`, "nothing has changed"}},
+	} {
+		root := newRootCmd()
+		root.SetOut(new(bytes.Buffer))
+		root.SetErr(new(bytes.Buffer))
+		root.SetIn(strings.NewReader("")) // no password typed at the prompt
+		root.SetArgs(append([]string{"user", "create", "anna", "--config", cfg}, tc.args...))
+		wantAll(t, root.Execute(), tc.wants...)
+	}
+}
+
+// Without --password the password is prompted for on stderr, so stdout
+// carries only the private key.
+func TestUserCreatePromptsForPassword(t *testing.T) {
+	var posted map[string]any
+	cfg := userCreateRecorder(t, &posted)
+	root := newRootCmd()
+	var out, errOut bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&errOut)
+	root.SetIn(strings.NewReader("typed-pw\n"))
+	root.SetArgs([]string{"user", "create", "anna", "--email", "anna@example.test", "--config", cfg})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("cinc user create: %v", err)
+	}
+	if posted["password"] != "typed-pw" {
+		t.Errorf("password = %v, want the typed one", posted["password"])
+	}
+	if !strings.Contains(errOut.String(), "Password") {
+		t.Errorf("want the password prompt on stderr, got %q", errOut.String())
+	}
+	if out.String() != "PRIVATE-KEY-PEM\n" {
+		t.Errorf("stdout = %q, want only the private key", out.String())
 	}
 }
