@@ -362,10 +362,19 @@ func testOrgEdit(t *testing.T, tgt Target, c *cli) {
 func testOrgNotFound(t *testing.T, _ Target, c *cli) {
 	ghost := uniqueName(t, "ghost")
 	c.cleanup("org", "delete", ghost)
-	wantNotFound(t, c.fail("org", "show", ghost))
-	wantNotFound(t, c.fail("org", "delete", ghost))
+	// The org comes from the command line, so the error points at the
+	// spelling and org list, not the profile's server URL.
+	wantMissingOrg := func(r result) {
+		t.Helper()
+		wantNotFound(t, r)
+		if !strings.Contains(r.stderr, "org list") || strings.Contains(r.stderr, "server URL") {
+			t.Errorf("want a missing org named on the command line: %s", r)
+		}
+	}
+	wantMissingOrg(c.fail("org", "show", ghost))
+	wantMissingOrg(c.fail("org", "delete", ghost))
 	file := writeJSON(t, cinc.Org{FullName: "Ghost Inc"})
-	wantNotFound(t, c.fail("org", "edit", ghost, "--file", file))
+	wantMissingOrg(c.fail("org", "edit", ghost, "--file", file))
 	wantNotFound(t, c.fail("org", "show", ghost))
 }
 
@@ -460,7 +469,7 @@ func testOrgMemberRemoveAdmin(t *testing.T, _ Target, c *cli) {
 	c.cleanup("group", "member", "remove", "admins", u.name)
 
 	r := c.fail("org", "member", "remove", u.name)
-	wantFailure(t, r, "admins group")
+	wantFailure(t, r, "group member remove admins "+u.name)
 	if !slices.Contains(orgMembers(c), u.name) {
 		t.Errorf("a refused remove still removed %s", u.name)
 	}
@@ -566,7 +575,7 @@ func testOrgInviteErrors(t *testing.T, _ Target, c *cli) {
 
 	member := createUser(c)
 	joinOrg(c, member)
-	wantFailure(t, c.fail("org", "invite", "create", member.name), "already", "409", "conflict")
+	wantFailure(t, c.fail("org", "invite", "create", member.name), "already invited to or a member")
 	if inv, ok := findInvite(c, member.name); ok {
 		c.cleanup("org", "invite", "rescind", inv.ID)
 		t.Errorf("a refused invite for member %s is pending anyway", member.name)

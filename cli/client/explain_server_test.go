@@ -139,6 +139,22 @@ func TestExplainNotFoundOrganization(t *testing.T) {
 	}
 }
 
+// A 404 on /organizations/<name> itself is about the org named on the
+// command line (org show, edit, delete), not the profile's server URL.
+func TestExplainNotFoundOrganizationItself(t *testing.T) {
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		for _, body := range []string{`{"error":["Cannot find org acmee"]}`, `{"error":"organization 'acmee' does not exist."}`} {
+			target, raw := serverError(t, method, "/organizations/acmee", 404, body)
+			msg := explainServer(t, raw, target)
+			wantMentions(t, msg, `organization "acmee" doesn't exist`, target.ServerURL,
+				"Check the spelling", progname.Get()+" org list")
+			if strings.Contains(msg, "server URL") || strings.Contains(msg, "profile") {
+				t.Errorf("%s: the org came from the command line, not the profile:\n%s", method, msg)
+			}
+		}
+	}
+}
+
 func TestExplainUnauthorizedWrongKey(t *testing.T) {
 	target, raw := serverError(t, "GET", "/organizations/acme/nodes", 401,
 		`{"error":["Invalid signature for user or client 'tim'"]}`)
@@ -186,6 +202,21 @@ func TestExplainForbiddenNotAMember(t *testing.T) {
 	msg := explainServer(t, raw, target)
 	wantMentions(t, msg, `"tim" isn't a member of organization "acme"`, progname.Get()+" org invite create tim",
 		"not associated")
+}
+
+// erchef and cinc-server-ng both refuse to remove a member of the admins
+// group with this 403. It isn't a permissions problem: the admin has to
+// leave the group first.
+func TestExplainForbiddenRemovingAnAdmin(t *testing.T) {
+	target, raw := serverError(t, "DELETE", "/organizations/acme/users/alice", 403,
+		`{"error":"Please remove alice from this organization's admins group before removing him or her from the organization."}`)
+	msg := explainServer(t, raw, target)
+	wantMentions(t, msg, `"alice" is in the admins group of organization "acme"`,
+		progname.Get()+" group member remove admins alice", progname.Get()+" org member remove alice",
+		"Please remove alice")
+	if strings.Contains(msg, "permission") {
+		t.Errorf("leaving the admins group isn't a permission problem:\n%s", msg)
+	}
 }
 
 func TestExplainConflict(t *testing.T) {
@@ -245,6 +276,30 @@ func TestExplainConflictNamesTheCreatedObject(t *testing.T) {
 			wantMentions(t, msg, tc.want, "Object already exists", progname.Get()+" "+tc.list)
 		})
 	}
+}
+
+// A duplicate invitation is the user already invited or already a member,
+// not a name to change. erchef and cinc-server-ng both say "The association
+// already exists."
+func TestExplainConflictInvite(t *testing.T) {
+	target, raw := createConflict(t, func(ctx context.Context, c *cinc.Client) error {
+		_, _, err := c.Associations.Invite(ctx, "carol")
+		return err
+	})
+	msg := explainServer(t, raw, target)
+	wantMentions(t, msg, `"carol" is already invited to or a member of organization "acme"`,
+		progname.Get()+" org invite list", progname.Get()+" org member list")
+	if strings.Contains(msg, "different name") {
+		t.Errorf("a duplicate invite needs no new name:\n%s", msg)
+	}
+}
+
+// A missing invitation names the list that shows the pending ones.
+func TestExplainNotFoundInvite(t *testing.T) {
+	target, raw := serverError(t, "DELETE", "/organizations/acme/association_requests/abc123", 404,
+		`{"error":"Cannot find association request: abc123"}`)
+	wantMentions(t, explainServer(t, raw, target), `invitation "abc123"`, `organization "acme"`,
+		progname.Get()+" org invite list")
 }
 
 func TestExplainConflictUnderAParent(t *testing.T) {
