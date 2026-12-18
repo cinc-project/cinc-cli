@@ -51,7 +51,24 @@ func ValidateBootstrapOptions(opts BootstrapOptions) error {
 	return nil
 }
 
-// BootstrapCommand builds the shell command executed on the target.
+// BootstrapExec is the command bootstrap asks sshd to run. The script from
+// BootstrapCommand goes to its stdin (SSHOptions.Stdin), never into the
+// command itself: sshd runs the command as `$SHELL -c <command>`, so its
+// text is a process argument any local user on the target can read for the
+// whole install and first cinc-client run, and the script holds the node's
+// private key.
+//
+// It saves stdin to a file only the login user can read, runs that file with
+// sh, and removes it on exit, keeping the script's exit status. Running a
+// file rather than `sh -s` leaves stdin at EOF for the script's own
+// commands, so none of them can swallow the rest of the script. The command
+// is single-quoted for the login shell and uses no syntax of its own, so it
+// works the same whether that shell is sh, bash, zsh, fish or csh.
+const BootstrapExec = `sh -c 'umask 077; f=$(mktemp) || exit 1; trap "rm -f \"$f\"" EXIT; cat >"$f" && sh "$f"'`
+
+// BootstrapCommand builds the shell script run on the target. It holds the
+// node's private key: send it as the stdin of BootstrapExec, never as the
+// command.
 func BootstrapCommand(opts BootstrapOptions) (string, error) {
 	if err := ValidateBootstrapOptions(opts); err != nil {
 		return "", err

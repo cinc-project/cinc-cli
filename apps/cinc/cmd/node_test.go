@@ -644,8 +644,15 @@ func TestNodeBootstrapCreatesClientAndRunsRemoteCommand(t *testing.T) {
 	if call.target.Host != "web01.example.test" || call.opts.User != "ubuntu" || call.opts.VerifyHost {
 		t.Fatalf("runner call = %+v", call)
 	}
-	if !strings.Contains(call.command, "-----BEGIN RSA PRIVATE KEY-----") || !strings.Contains(call.command, "cinc-client -j /etc/cinc/first-boot.json") {
-		t.Fatalf("bootstrap command = %s", call.command)
+	// The script holds the node's private key, so it travels on stdin: the
+	// command string is a process argument on the target that any local
+	// user can read with ps.
+	if call.command != remote.BootstrapExec {
+		t.Fatalf("bootstrap command = %s, want remote.BootstrapExec", call.command)
+	}
+	script := string(call.opts.Stdin)
+	if !strings.Contains(script, "-----BEGIN RSA PRIVATE KEY-----") || !strings.Contains(script, "cinc-client -j /etc/cinc/first-boot.json") {
+		t.Fatalf("bootstrap script on stdin = %s", script)
 	}
 	if got := buf.String(); got != "Bootstrapped node \"web01\" on web01.example.test\n" {
 		t.Fatalf("stdout = %q", got)

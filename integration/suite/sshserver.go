@@ -14,7 +14,7 @@ import (
 )
 
 // sshServer is an in-process SSH server that accepts user "tester" with
-// password "secret", records each exec request's command, and answers with a
+// password "secret", records each exec request's command and stdin, and answers with a
 // fixed output and exit status 0. It stands in for a node, so node ssh and
 // node bootstrap run end to end without a real host.
 type sshServer struct {
@@ -23,6 +23,7 @@ type sshServer struct {
 
 	mu       sync.Mutex
 	commands []string
+	stdins   []string
 }
 
 // sshArgs are the flags that point a node ssh or bootstrap at the server.
@@ -41,6 +42,14 @@ func (s *sshServer) received() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.commands...)
+}
+
+// receivedStdin returns what each command executed so far got on its
+// stdin, in the same order as received.
+func (s *sshServer) receivedStdin() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.stdins...)
 }
 
 func startSSHServer(t *testing.T, output string) *sshServer {
@@ -108,10 +117,14 @@ func (s *sshServer) handleSession(channel ssh.Channel, requests <-chan *ssh.Requ
 			_ = req.Reply(false, nil)
 			continue
 		}
+		_ = req.Reply(true, nil)
+		// The client closes stdin once it has sent everything, even when it
+		// sends nothing, so this ends.
+		stdin, _ := io.ReadAll(channel)
 		s.mu.Lock()
 		s.commands = append(s.commands, execCommand(req.Payload))
+		s.stdins = append(s.stdins, string(stdin))
 		s.mu.Unlock()
-		_ = req.Reply(true, nil)
 		_, _ = io.WriteString(channel, s.output)
 		var status [4]byte // exit status 0
 		_, _ = channel.SendRequest("exit-status", false, status[:])
