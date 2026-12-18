@@ -35,13 +35,18 @@ func New(p config.Profile) (*cinc.Client, error) {
 		return nil, err
 	}
 
-	keyPath, err := config.ExpandHome(p.KeyPath)
+	// client_key is a path (relative ones are next to the credentials
+	// file) or, as knife allows, the PEM key itself.
+	data, keyPath, err := p.ReadKey(p.KeyPath)
 	if err != nil {
-		return nil, fmt.Errorf("client: %w", err)
+		return nil, fmt.Errorf("client: read key file: %w", err)
 	}
-	key, err := cinc.LoadKeyFile(keyPath)
+	key, err := cinc.ParseKey(data)
 	if err != nil {
-		return nil, fmt.Errorf("client: %w", err)
+		if keyPath == "" {
+			return nil, fmt.Errorf("client: the client_key setting holds key text, but it isn't a private key we can use: %w", err)
+		}
+		return nil, fmt.Errorf("client: %s: %w", keyPath, err)
 	}
 
 	var cincOpts []cinc.Option

@@ -76,13 +76,17 @@ optional.
 Every key that holds a path (`client_key`, `trusted_certs_dir`,
 `secret_file`, `supermarket_key`) may start with `~`, which is expanded
 to your home directory when `cinc` reads it. When `cinc` rewrites the
-file it keeps the `~` as you wrote it.
+file it keeps the `~` as you wrote it. A relative `client_key` or
+`supermarket_key` is relative to the folder the credentials file is in
+(see [`client_name` and `client_key`](#client_name-and-client_key)); a
+relative `trusted_certs_dir` or `secret_file` is relative to the folder
+you run `cinc` in.
 
 | Key | Meaning | Required? | Default | Chef-compat equivalent | Related flag / env |
 | --- | --- | --- | --- | --- | --- |
 | `cinc_server_url` | Server URL, including the `/organizations/<org>` segment | Yes (or a Supermarket site) | — | `chef_server_url` | `--server-url` / `--cinc-server-url` |
 | `client_name` | Client/user name requests are signed as | Yes | — | (same key); knife's `node_name` is read when `client_name` isn't set | `--client-name` |
-| `client_key` | Path to the RSA private key (PEM) used to sign requests | Yes | — | (same key) | `--client-key` |
+| `client_key` | Path to the RSA private key (PEM) used to sign requests, or the PEM key itself | Yes | — | (same key) | `--client-key` |
 | `ssl_verify_mode` | TLS verification: `:verify_peer` or `:verify_none` | No | `:verify_peer` | (same key) | `--ssl-verify-mode` |
 | `trusted_certs_dir` | Directory of extra CA certificates (`*.crt`, `*.pem`) to trust | No | `~/.cinc/trusted_certs`, then `~/.chef/trusted_certs`, when present | (same key) | — |
 | `secret_file` | Path to the default encrypted data bag secret | No | — | (same key) | `--secret-file`, `$CINC_SECRET_FILE` / `$CHEF_SECRET_FILE` |
@@ -133,6 +137,31 @@ the key to sign every request; it's never uploaded. A leading `~` in
 the path is expanded to your home directory. If the key file is missing
 or unreadable, `cinc` tells you which path it tried and which profile
 pointed there.
+
+A relative path is relative to the folder the credentials file is in,
+not the folder you run `cinc` from. So `client_key = "tim.pem"` in
+`~/.cinc/credentials` means `~/.cinc/tim.pem`, and the same line in a
+file you pass with `--config ~/.chef/credentials` means
+`~/.chef/tim.pem`, which is where knife looks too. (Knife resolves a
+relative key against `~/.chef` whichever file it read.) `cinc config
+create` saves a relative `--client-key` as a full path, since you typed
+it relative to the folder you were in, and first-run migration rewrites
+a relative `client_key` or `validation_key` from `~/.chef/credentials` to
+`~/.chef/<path>`, so it keeps pointing at the same file.
+
+Like knife, `client_key` can also hold the key itself instead of a
+path: a value that starts with `-----BEGIN` is used as the PEM key. Use
+a TOML multi-line string for it:
+
+```toml
+[default]
+client_name = "tim"
+client_key  = """
+-----BEGIN RSA PRIVATE KEY-----
+...
+-----END RSA PRIVATE KEY-----
+"""
+```
 
 ### `ssl_verify_mode`
 

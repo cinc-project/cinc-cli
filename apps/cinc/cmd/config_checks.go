@@ -191,12 +191,21 @@ var profileChecks = []profileCheck{
 		name:    "Client key file is readable",
 		applies: func(p config.Profile) bool { return p.KeyPath != "" },
 		run: func(_ context.Context, p config.Profile) checkOutcome {
-			keyPath, err := config.ExpandHome(p.KeyPath)
+			data, keyPath, err := p.ReadKey(p.KeyPath)
 			if err != nil {
-				return fail(err.Error())
-			}
-			if _, err := cinc.LoadKeyFile(keyPath); err != nil {
+				if keyPath == "" {
+					return fail(err.Error())
+				}
 				return fail(keyFileProblem(keyPath, err))
+			}
+			if _, err := cinc.ParseKey(data); err != nil {
+				if keyPath == "" {
+					return fail(fmt.Sprintf("client_key holds key text rather than a path, but it isn't a private key we can use (%v). Paste the whole private key, or point client_key at the .pem file instead", err))
+				}
+				return fail(keyFileProblem(keyPath, err))
+			}
+			if keyPath == "" {
+				return passNote("client_key holds the key itself")
 			}
 			return pass()
 		},

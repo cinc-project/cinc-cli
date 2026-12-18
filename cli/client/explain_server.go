@@ -22,15 +22,17 @@ type Target struct {
 	ConfigPath string // credentials file the profile came from
 	ServerURL  string // server root, without /organizations/<org>
 	ClientName string
-	KeyPath    string // client_key with ~ expanded
+	KeyPath    string // the file client_key names, resolved; "" for an inline key
 }
 
 // TargetFor describes profile p, named profile in the credentials file at
 // configPath.
 func TargetFor(profile, configPath string, p config.Profile) Target {
-	keyPath := p.KeyPath
-	if expanded, err := config.ExpandHome(keyPath); err == nil {
-		keyPath = expanded
+	// Empty for a key written into client_key itself, which is never
+	// repeated in a message.
+	keyPath, err := p.ResolveKeyPath(p.KeyPath)
+	if err != nil {
+		keyPath = p.KeyPath
 	}
 	return Target{
 		Profile:    profile,

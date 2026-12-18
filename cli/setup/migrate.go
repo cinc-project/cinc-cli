@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 	cinc "github.com/cinc-project/cinc-api"
@@ -128,7 +130,7 @@ func MigrateChef(chefPath, cincPath string) (int, error) {
 		if err := identity.ValidateIdentity(); err != nil {
 			return 0, fail(err)
 		}
-		profile, err := config.NewProfile(serverURL, rp.ClientName, rp.KeyPath, "", rp.SupermarketSite)
+		profile, err := config.NewProfile(serverURL, rp.ClientName, chefKeyPath(rp.KeyPath), "", rp.SupermarketSite)
 		if err != nil {
 			return 0, fail(fmt.Errorf("The %q profile has a problem: %w", name, err))
 		}
@@ -144,7 +146,16 @@ func MigrateChef(chefPath, cincPath string) (int, error) {
 		// remaining keys cinc models across by hand.
 		profile.SecretFile = rp.SecretFile
 		profile.SupermarketClientName = rp.SupermarketClientName
-		profile.SupermarketKey = rp.SupermarketKey
+		profile.SupermarketKey = chefKeyPath(rp.SupermarketKey)
+		// knife's own key settings are copied across verbatim, so point a
+		// relative one at ~/.chef here too.
+		if extra, ok := everything[name].(map[string]any); ok {
+			for _, key := range []string{"validation_key", "validator_key"} {
+				if v, ok := extra[key].(string); ok {
+					extra[key] = chefKeyPath(v)
+				}
+			}
+		}
 		profile.TrustedCertsDir = rp.TrustedCertsDir
 		resolved[name] = profile
 	}
@@ -178,4 +189,18 @@ func MigrateChef(chefPath, cincPath string) (int, error) {
 		}
 	}
 	return len(names), nil
+}
+
+// chefKeyPath rewrites a key setting from a knife credentials file so it
+// still names the same file from ~/.cinc/credentials. chef-config resolves
+// a relative client_key or validation_key against ~/.chef, whatever file
+// the credentials came from, while cinc resolves one against the directory
+// of the credentials file, so a relative path becomes ~/.chef/<path>. A
+// path starting with ~ or /, and a value holding the key itself, are
+// returned unchanged.
+func chefKeyPath(value string) string {
+	if value == "" || config.IsKeyContents(value) || value == "~" || strings.HasPrefix(value, "~/") || filepath.IsAbs(value) {
+		return value
+	}
+	return "~/" + filepath.ToSlash(filepath.Join(".chef", value))
 }

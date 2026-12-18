@@ -1114,3 +1114,24 @@ func TestConfigCreateValidatesSSLVerifyMode(t *testing.T) {
 		t.Errorf("ssl_verify_mode = %q, want :verify_none", got)
 	}
 }
+
+// A relative --client-key is typed relative to where the command runs, but
+// the credentials file resolves relative keys against its own directory,
+// so config create saves the full path.
+func TestConfigCreateSavesARelativeClientKeyAsAFullPath(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	work := t.TempDir()
+	t.Chdir(work)
+	cfgPath := filepath.Join(t.TempDir(), "credentials")
+	if _, _, err := runRoot(t, "config", "create", "--config", cfgPath, "--client-name", "tim",
+		"--client-key", "mykey.pem", "--server-url", "https://a.example.test/organizations/acme"); err != nil {
+		t.Fatalf("config create: %v", err)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cfg.Profiles["default"].KeyPath, filepath.Join(work, "mykey.pem"); got != want {
+		t.Errorf("client_key = %q, want %q", got, want)
+	}
+}

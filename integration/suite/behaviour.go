@@ -38,6 +38,8 @@ var cliFamily = family{cases: []testCase{
 	{"cli/tls-verify-none", []string{"config validate", "node list"}, testTLSVerifyNone},
 	{"cli/tls-verify-none-without-colon", []string{"node list"}, testTLSVerifyNoneWithoutColon},
 	{"cli/client-key-tilde", []string{"config validate", "node list"}, testClientKeyTilde},
+	{"cli/client-key-relative", []string{"config validate", "node list"}, testClientKeyRelative},
+	{"cli/client-key-inline", []string{"config validate", "node list"}, testClientKeyInline},
 	{"cli/config-create-then-use", []string{"config create", "config validate", "node create", "node show"}, testConfigCreateThenUse},
 	{"cli/config-create-symlinked-file", []string{"config create", "node list"}, testConfigCreateSymlinkedFile},
 	{"cli/config-create-updates-in-place", []string{"config create", "node list"}, testConfigCreateUpdatesInPlace},
@@ -70,6 +72,7 @@ var cliFamily = family{cases: []testCase{
 	{"cli/migration-unusable-chef-file", []string{"node list"}, testMigrationUnusableChefFile},
 	{"cli/node-name-profile", []string{"node list"}, testNodeNameProfile},
 	{"cli/migration-chef19-extras", []string{"node list"}, testMigrationChef19Extras},
+	{"cli/migration-relative-client-key", []string{"node list"}, testMigrationRelativeClientKey},
 	{"cli/first-run-gate-eof", []string{"node list"}, testFirstRunGateEOF},
 	{"cli/first-run-location-tilde", []string{"node list"}, testFirstRunLocationTilde},
 	{"cli/first-run-accept-defaults", []string{"node list"}, testFirstRunAcceptDefaults},
@@ -438,6 +441,31 @@ func testClientKeyTilde(t *testing.T, tgt Target, c *cli) {
 	p.wantCheck(t, checkReachable, true)
 
 	c.run("node", "list", "--profile", "tilde")
+}
+
+// testClientKeyRelative writes a profile whose client_key is a bare file
+// name. Like knife with ~/.chef/credentials, cinc finds it next to the
+// credentials file, not in the directory the command runs in.
+func testClientKeyRelative(t *testing.T, tgt Target, c *cli) {
+	behCopyFile(t, tgt.KeyPath, filepath.Join(c.home, ".cinc", "relative.pem"))
+	c.addProfile("relative", tgt.Org, tgt.Admin, "relative.pem")
+
+	rep, _ := c.validate()
+	rep.profile(t, "relative").wantCheck(t, checkKeyReadable, true)
+	c.run("node", "list", "--profile", "relative")
+}
+
+// testClientKeyInline writes the key itself into client_key, which knife
+// accepts in place of a path.
+func testClientKeyInline(t *testing.T, tgt Target, c *cli) {
+	c.addProfile("inline", tgt.Org, tgt.Admin, behReadFile(t, tgt.KeyPath))
+
+	rep, r := c.validate()
+	rep.profile(t, "inline").wantCheck(t, checkKeyReadable, true)
+	if strings.Contains(r.stdout, "PRIVATE KEY") {
+		t.Errorf("config validate printed the key: %s", r)
+	}
+	c.run("node", "list", "--profile", "inline")
 }
 
 // testConfigCreateThenUse writes a profile non-interactively, with every
