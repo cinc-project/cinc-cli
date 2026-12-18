@@ -431,3 +431,21 @@ func TestUntrustedSupermarketCertificateSaysSo(t *testing.T) {
 		t.Errorf("error should not expose *url.Error, or the top-level Cinc server explainer rewrites it: %v", err)
 	}
 }
+
+// knife allows client_key to hold the key itself; the Supermarket
+// fallback to client_key has to take it too, and never repeat it.
+func TestNewAcceptsAnInlineClientKey(t *testing.T) {
+	data, err := os.ReadFile(writeSupermarketTestKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(config.Profile{ClientName: "tim", KeyPath: string(data)}, "https://supermarket.example.test"); err != nil {
+		t.Fatalf("New with an inline client_key: %v", err)
+	}
+	broken := "-----BEGIN RSA PRIVATE KEY-----\nnot really a key\n-----END RSA PRIVATE KEY-----\n"
+	_, err = New(config.Profile{ClientName: "tim", KeyPath: broken}, "https://supermarket.example.test")
+	assertMessage(t, err, "client_key setting", "holds key text", "isn't a private key")
+	if strings.Contains(err.Error(), "not really a key") {
+		t.Errorf("the error repeated the key text:\n%s", err)
+	}
+}

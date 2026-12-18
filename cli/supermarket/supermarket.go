@@ -99,10 +99,19 @@ func New(profile config.Profile, site string, opts ...Option) (*Client, error) {
 	for _, opt := range opts {
 		opt(c)
 	}
-	if expanded, err := config.ExpandHome(keyPath); err == nil {
-		c.identity.keyPath = expanded
+	// The key setting is a path (relative ones are next to the
+	// credentials file) or, as knife allows for client_key, the key itself.
+	data, path, err := profile.ReadKey(keyPath)
+	if path != "" {
+		c.identity.keyPath = path
+	} else if err == nil {
+		c.identity.inline = true
+		c.identity.keyPath = "the key written into " + c.identity.keySet
 	}
-	key, err := sm.LoadKeyFile(c.identity.keyPath)
+	if err != nil {
+		return nil, keyLoadError(c.identity, err)
+	}
+	key, err := sm.ParseKey(data)
 	if err != nil {
 		return nil, keyLoadError(c.identity, err)
 	}

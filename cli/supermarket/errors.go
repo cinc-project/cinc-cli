@@ -85,7 +85,8 @@ A Supermarket site is a full web address that starts with http:// or https://, s
 type identity struct {
 	user       string
 	userSet    string // "supermarket_client_name" or "client_name"
-	keyPath    string // expanded
+	keyPath    string // resolved, or a description of an inline key
+	inline     bool   // the key setting holds the key itself, not a path
 	keySet     string // "supermarket_key" or "client_key"
 	site       string
 	profile    string
@@ -128,6 +129,11 @@ func (k identity) setting() string {
 func keyLoadError(k identity, err error) error {
 	prog := progname.Get()
 	switch {
+	case k.inline:
+		return explain(err, `the %s setting in %s holds key text rather than a path, but it isn't a private key we can use (%v).
+
+Paste the whole private key, from "-----BEGIN" to "-----END", or point %s at the private key (.pem) file for %q instead.`,
+			k.keySet, k.where(), err, k.keySet, k.user)
 	case errors.Is(err, fs.ErrNotExist):
 		steps := fmt.Sprintf(`Here's how to fix it:
   - If you have the key file somewhere else, set %s in %s to its full path.

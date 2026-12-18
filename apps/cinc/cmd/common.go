@@ -227,11 +227,11 @@ func missingServerURLError(cmd *cobra.Command) error {
 // It runs after Profile.Validate, so the server URL and client name are
 // always set.
 func friendlyKeyFileError(cmd *cobra.Command, p config.Profile, err error) error {
-	// Name the path we actually tried, which for a ~/ key is not the one
-	// written in the file.
-	keyPath := p.KeyPath
-	if expanded, expandErr := config.ExpandHome(keyPath); expandErr == nil {
-		keyPath = expanded
+	// Name the path we actually tried, which for a ~/ or relative key is
+	// not the one written in the file.
+	keyPath, resolveErr := p.ResolveKeyPath(p.KeyPath)
+	if resolveErr != nil || keyPath == "" {
+		return err
 	}
 	profile := profileNameForCommand(cmd)
 	cfgPath := resolveConfigPath(cmd)
@@ -556,7 +556,7 @@ func realRunFirstRunConfigure(cmd *cobra.Command, cincPath string) error {
 	if answers.ConfigPath, err = config.ExpandHome(answers.ConfigPath); err != nil {
 		return err
 	}
-	if answers.ClientKey, err = config.ExpandHome(answers.ClientKey); err != nil {
+	if answers.ClientKey, err = absClientKey(answers.ClientKey); err != nil {
 		return err
 	}
 	if _, err := config.ParseSSLVerifyMode(answers.SSLVerifyMode); err != nil {

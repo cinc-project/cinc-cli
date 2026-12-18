@@ -51,7 +51,10 @@ yet but keeps for knife. As part of the copy it **modernizes** a legacy
 `chef_server_url` into the cinc-canonical `cinc_server_url`, and a
 profile that names its client with `node_name` alone gets `client_name`
 instead (knife reads `node_name` as the client name); everything
-else keeps its name. Your `~/.chef/credentials` is left untouched.
+else keeps its name. A relative `client_key` or `validation_key` (knife
+reads `client_key = "tim.pem"` as `~/.chef/tim.pem`) is rewritten to
+`~/.chef/tim.pem`, so it still points at the same file from
+`~/.cinc/credentials`. Your `~/.chef/credentials` is left untouched.
 
 A couple of things to be precise about:
 

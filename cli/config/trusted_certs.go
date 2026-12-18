@@ -22,7 +22,8 @@ var defaultTrustedCertsDirs = []string{
 //
 // An explicit trusted_certs_dir has a leading ~ expanded to the home
 // directory; any other path is returned as written, so a relative path is
-// relative to the working directory, exactly as client_key is. The directory
+// relative to the working directory, as knife treats it. (A relative
+// client_key is different: see ResolveKeyPath.) The directory
 // is not checked here: a missing explicit directory is the caller's error to
 // report.
 //

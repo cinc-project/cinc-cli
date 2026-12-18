@@ -184,3 +184,45 @@ func TestNewSkipsTLSVerificationForVerifyNoneWithoutColon(t *testing.T) {
 		t.Errorf("verify_none without a colon should disable verification, got warning %q", buf.String())
 	}
 }
+
+// A relative client_key is found next to the credentials file, the way
+// chef-config resolves one in ~/.chef/credentials against ~/.chef, not in
+// whatever directory the command runs from.
+func TestNewFindsRelativeKeyNextToTheCredentialsFile(t *testing.T) {
+	key := writeKeyFile(t)
+	dir := filepath.Dir(key)
+	cfgPath := filepath.Join(dir, "credentials")
+	if err := os.WriteFile(cfgPath, []byte("[default]\nclient_name = \"tim\"\nclient_key = \"key.pem\"\ncinc_server_url = \"https://chef.example.com/organizations/acme\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := cfg.Profile("default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(p); err != nil {
+		t.Fatalf("New with a relative client_key: %v", err)
+	}
+}
+
+// chef-config takes a client_key starting with -----BEGIN as the key
+// itself.
+func TestNewAcceptsInlineKeyContents(t *testing.T) {
+	data, err := os.ReadFile(writeKeyFile(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := config.Profile{
+		ServerURL:  "https://chef.example.com",
+		Org:        "acme",
+		ClientName: "tim",
+		KeyPath:    string(data),
+	}
+	if _, err := New(p); err != nil {
+		t.Fatalf("New with the key inline: %v", err)
+	}
+}

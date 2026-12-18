@@ -658,3 +658,46 @@ cinc_server_url = "%s/organizations/acme"
 		}
 	}
 }
+
+// config validate reads client_key the way commands do: a relative path
+// next to the credentials file, or the key itself written into the setting.
+func TestConfigValidateReadsRelativeAndInlineClientKeys(t *testing.T) {
+	srv := configValidateServer(t, http.StatusOK)
+	keyFile := writeTestKey(t)
+	pemText, err := os.ReadFile(keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(filepath.Dir(keyFile), "credentials")
+	if err := os.WriteFile(cfgPath, []byte(fmt.Sprintf(`
+[relative]
+client_name = "tim"
+client_key = %q
+cinc_server_url = "%s/organizations/acme"
+
+[inline]
+client_name = "tim"
+client_key = %q
+cinc_server_url = "%s/organizations/acme"
+`, filepath.Base(keyFile), srv.URL, pemText, srv.URL)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+
+	root := newRootCmd()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"config", "validate", cfgPath})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("cinc config validate: %v\n%s", err, out.String())
+	}
+	got := out.String()
+	for _, want := range []string{"relative profile [VALID]", "inline profile [VALID]", "client_key holds the key itself"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output should contain %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "BEGIN") {
+		t.Errorf("config validate printed the key:\n%s", got)
+	}
+}

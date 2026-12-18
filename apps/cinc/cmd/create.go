@@ -110,7 +110,7 @@ cinc config create`,
 			if err != nil {
 				return err
 			}
-			clientKey, err = config.ExpandHome(clientKey)
+			clientKey, err = absClientKey(clientKey)
 			if err != nil {
 				return err
 			}
@@ -659,4 +659,20 @@ func explicitProfile(cmd *cobra.Command) string {
 		return name
 	}
 	return config.EnvProfile()
+}
+
+// absClientKey turns a --client-key value, or the answer to its prompt,
+// into the full path to save. The user typed it relative to where the
+// command runs, but the credentials file resolves a relative client_key
+// against its own directory, so a relative path saved as typed would point
+// somewhere else. A leading ~ is expanded; key text is kept as is.
+func absClientKey(clientKey string) (string, error) {
+	if config.IsKeyContents(clientKey) {
+		return clientKey, nil
+	}
+	expanded, err := config.ExpandHome(clientKey)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(expanded)
 }

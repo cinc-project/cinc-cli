@@ -489,3 +489,50 @@ client_key      = "/keys/tim.pem"
 		t.Errorf("default = %v, want client_name tim and no node_name", def)
 	}
 }
+
+// chef-config resolves a relative client_key or validation_key in
+// ~/.chef/credentials against ~/.chef. Copied unchanged into
+// ~/.cinc/credentials it would point into ~/.cinc instead, so migration
+// rewrites it to where knife finds it. Key text is copied as is.
+func TestMigrateChefKeepsRelativeKeysPointingIntoDotChef(t *testing.T) {
+	const inline = "-----BEGIN RSA PRIVATE KEY-----\nMIIB\n-----END RSA PRIVATE KEY-----\n"
+	chefPath := writeChefCredentials(t, `
+[default]
+chef_server_url = "https://chef.example.com/organizations/acme"
+client_name     = "tim"
+client_key      = "tim.pem"
+validation_key  = "keys/validator.pem"
+supermarket_key = "../shared/supermarket.pem"
+
+[absolute]
+chef_server_url = "https://chef.example.com/organizations/acme"
+client_name     = "tim"
+client_key      = "/keys/tim.pem"
+validator_key   = "~/keys/validator.pem"
+
+[inline]
+chef_server_url = "https://chef.example.com/organizations/acme"
+client_name     = "tim"
+client_key      = """`+inline+`"""
+`)
+	cincPath := filepath.Join(t.TempDir(), "credentials")
+	if _, err := MigrateChef(chefPath, cincPath); err != nil {
+		t.Fatalf("MigrateChef: %v", err)
+	}
+	var got map[string]map[string]any
+	if _, err := toml.DecodeFile(cincPath, &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ profile, key, want string }{
+		{"default", "client_key", "~/.chef/tim.pem"},
+		{"default", "validation_key", "~/.chef/keys/validator.pem"},
+		{"default", "supermarket_key", "~/shared/supermarket.pem"},
+		{"absolute", "client_key", "/keys/tim.pem"},
+		{"absolute", "validator_key", "~/keys/validator.pem"},
+		{"inline", "client_key", inline},
+	} {
+		if v := got[tc.profile][tc.key]; v != tc.want {
+			t.Errorf("[%s] %s = %q, want %q", tc.profile, tc.key, v, tc.want)
+		}
+	}
+}

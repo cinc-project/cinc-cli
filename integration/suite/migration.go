@@ -321,3 +321,22 @@ func testNodeNameProfile(t *testing.T, tgt Target, c *cli) {
 	}
 	b.run("node", "list")
 }
+
+// testMigrationRelativeClientKey migrates a knife profile whose client_key
+// is a bare file name, which knife reads from ~/.chef. Migration has to
+// keep it pointing there, not at the same name next to the new
+// ~/.cinc/credentials.
+func testMigrationRelativeClientKey(t *testing.T, tgt Target, c *cli) {
+	b := behBareCLI(c)
+	behChefCredentials(t, b, "")
+	chefPath := filepath.Join(b.home, ".chef", "credentials")
+	writeFile(t, chefPath, strings.Replace(behReadFile(t, chefPath),
+		fmt.Sprintf("client_key = %q", filepath.Join(b.home, ".chef", "admin.pem")), `client_key = "admin.pem"`, 1))
+
+	migrateOnFirstRun(t, b)
+
+	if written := behReadFile(t, b.credentialsPath()); !strings.Contains(written, `client_key = "~/.chef/admin.pem"`) {
+		t.Errorf("migration should point the relative client_key into ~/.chef:\n%s", written)
+	}
+	b.run("node", "list")
+}
