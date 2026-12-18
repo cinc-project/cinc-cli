@@ -28,7 +28,8 @@ func TestReadCookbookMetadataJSONAcceptsLegacyConstraintArrays(t *testing.T) {
 	if md.Name != "web" || md.Version != "1.2.0" {
 		t.Errorf("name/version = %s/%s, want web/1.2.0", md.Name, md.Version)
 	}
-	want := []rubyeval.Dependency{{Name: "apt", Constraint: "~> 7.0"}, {Name: "util", Constraint: ">= 1.0.0"}}
+	// chef keeps the dependencies in the order the file lists them.
+	want := []rubyeval.Dependency{{Name: "util", Constraint: ">= 1.0.0"}, {Name: "apt", Constraint: "~> 7.0"}}
 	if !slices.Equal(md.Dependencies, want) {
 		t.Errorf("dependencies = %v, want %v", md.Dependencies, want)
 	}

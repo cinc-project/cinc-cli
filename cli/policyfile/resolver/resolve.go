@@ -108,7 +108,7 @@ func Resolve(ctx context.Context, eng *rubyeval.Engine, eval *rubyeval.Evaluated
 		return nil, err
 	}
 
-	revision := revisionID(eval, lock, cookbooks, solution)
+	revision := revisionID(eval, lock)
 	lock.set("revision_id", revision)
 	// revision_id must be the first key; rebuild with it leading.
 	ordered := newJSONObject()
@@ -189,8 +189,12 @@ func buildLock(eval *rubyeval.EvaluatedPolicy, rawEval []byte, cookbooks map[str
 	lock.set("run_list", normalizeRunList(eval.RunList))
 
 	if len(eval.NamedRunLists) > 0 {
+		names, err := namedRunListNames(eval, rawEval)
+		if err != nil {
+			return nil, nil, err
+		}
 		named := newJSONObject()
-		for _, name := range sortedStringKeys(eval.NamedRunLists) {
+		for _, name := range names {
 			named.set(name, normalizeRunList(eval.NamedRunLists[name]))
 		}
 		lock.set("named_run_lists", named)
@@ -279,15 +283,20 @@ func solutionDependencies(eval *rubyeval.EvaluatedPolicy, cookbooks map[string]*
 // revisionID computes the lock's revision_id: the SHA256 of chef's canonical
 // revision string (name, run-list items, named run lists, cookbook id lines,
 // and canonicalized attribute trees).
-func revisionID(eval *rubyeval.EvaluatedPolicy, lock *jsonObject, cookbooks map[string]*cookbookInfo, solution map[string]Version) string {
+//
+// Like chef's PolicyfileLock#canonical_revision_string, it reads the run lists
+// back from the lock, so they hash in the order the lock lists them.
+func revisionID(eval *rubyeval.EvaluatedPolicy, lock *jsonObject) string {
 	var b strings.Builder
 	b.WriteString("name:" + eval.Name + "\n")
-	for _, item := range normalizeRunListStrings(eval.RunList) {
-		b.WriteString("run-list-item:" + item + "\n")
+	for _, item := range lock.vals["run_list"].([]any) {
+		b.WriteString("run-list-item:" + item.(string) + "\n")
 	}
-	for _, name := range sortedStringKeys(eval.NamedRunLists) {
-		for _, item := range normalizeRunListStrings(eval.NamedRunLists[name]) {
-			b.WriteString("named-run-list:" + name + ";run-list-item:" + item + "\n")
+	if named, ok := lock.vals["named_run_lists"].(*jsonObject); ok {
+		for _, name := range named.keys {
+			for _, item := range named.vals[name].([]any) {
+				b.WriteString("named-run-list:" + name + ";run-list-item:" + item.(string) + "\n")
+			}
 		}
 	}
 	locks, _ := lock.vals["cookbook_locks"].(*jsonObject)
@@ -315,6 +324,37 @@ func attributeObjects(rawEval []byte) (def, ovr any, err error) {
 	def = orDefaultObject(root.vals["default_attributes"])
 	ovr = orDefaultObject(root.vals["override_attributes"])
 	return def, ovr, nil
+}
+
+// namedRunListNames lists the Policyfile's named run lists in the order it
+// declares them, which is the order chef writes them to the lock and hashes
+// them in. EvaluatedPolicy keeps them in a map, so the order comes from the
+// engine's raw output.
+func namedRunListNames(eval *rubyeval.EvaluatedPolicy, rawEval []byte) ([]string, error) {
+	parsed, err := parseOrdered(rawEval)
+	if err != nil {
+		return nil, fmt.Errorf("the embedded Ruby engine returned named run lists we couldn't read (%w). That's a bug in cinc rather than in your Policyfile; please report it along with the Policyfile", err)
+	}
+	var names []string
+	seen := map[string]bool{}
+	if root, ok := parsed.(*jsonObject); ok {
+		if named, ok := root.vals["named_run_lists"].(*jsonObject); ok {
+			for _, name := range named.keys {
+				if _, ok := eval.NamedRunLists[name]; ok {
+					names = append(names, name)
+					seen[name] = true
+				}
+			}
+		}
+	}
+	// Anything the raw output didn't list (it always lists them all) goes
+	// last, sorted, so no named run list is ever dropped.
+	for _, name := range sortedStringKeys(eval.NamedRunLists) {
+		if !seen[name] {
+			names = append(names, name)
+		}
+	}
+	return names, nil
 }
 
 func orDefaultObject(v any) any {
