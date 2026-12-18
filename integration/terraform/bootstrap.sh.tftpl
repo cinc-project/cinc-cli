@@ -31,6 +31,12 @@ cat > /etc/cinc-project/cinc-server.rb <<RB
 api_fqdn "${api_fqdn}"
 nginx['ssl_certificate'] = "$state/server.crt"
 nginx['ssl_certificate_key'] = "$state/server.key"
+# erchef answers 503 when a request needs a server-generated key and its
+# key cache is empty. The suite creates many clients, users and keys in
+# parallel, which drains the default cache of 10 within seconds.
+opscode_erchef['keygen_cache_size'] = 60
+opscode_erchef['keygen_start_size'] = 30
+opscode_erchef['keygen_timeout'] = 20000
 RB
 
 # 3. Bring the stack up.

@@ -43,9 +43,28 @@ func TestCincServerErlang(t *testing.T) {
 		// erchef is the reference: a failure here is a CLI or cinc-api bug
 		// until shown otherwise. Entries are only for server limitations,
 		// each stating what was observed.
-		Gaps: map[string]string{},
+		// erchef updates an org's users group without guarding against
+		// concurrent writers: parallel joins and removals in one org fail
+		// with 500 (error_in_bifrost, a 400 from bifrost on the group
+		// update, in erchef's log). The cases that join or leave the org run
+		// one at a time.
+		Serial: []string{"orgs/", "users/", "acls/same-named-user-and-client"},
+		Gaps: map[string]string{
+			"orgs/lifecycle":      superuserOnlyOrgCreate,
+			"orgs/create-stdout":  superuserOnlyOrgCreate,
+			"orgs/already-exists": superuserOnlyOrgCreate,
+			"orgs/member-add": "erchef: POST /organizations/<org>/users (adding a member without an invitation) " +
+				"is superuser-only; the admin, in server-admins, gets 403 missing create permission",
+		},
 	})
 }
+
+// superuserOnlyOrgCreate is the gap for the cases that create an org. On
+// erchef only the superuser (pivotal) may POST /organizations; the suite
+// signs as an admin in server-admins and gets 403 missing create
+// permission. cinc-server-ng lets server-admins create orgs as an extension.
+const superuserOnlyOrgCreate = "erchef: POST /organizations is superuser-only; " +
+	"the admin, in server-admins, gets 403 missing create permission"
 
 // waitForStack blocks until the server answers and the bootstrap has created
 // the admin and both orgs. The check signs with the admin key through
