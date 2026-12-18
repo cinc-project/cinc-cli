@@ -2,6 +2,7 @@ package supermarket
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -319,5 +320,80 @@ func TestReachableReportsUnreachableSite(t *testing.T) {
 
 	if err := mustAnonymousClient(t, srv.URL).Reachable(context.Background()); err == nil {
 		t.Error("Reachable returned nil for an unhealthy endpoint, want an error")
+	}
+}
+
+// A site that reports a "latest" version holding a path must not be able to
+// steer the tarball outside the directory the user chose.
+func TestDownloadRejectsLatestVersionThatIsAPath(t *testing.T) {
+	for _, version := range []string{"../../../pwned", `..\..\pwned`, "1.0.0/../../pwned", ".."} {
+		t.Run(version, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/download") {
+					// Serve the tarball wherever it is asked for, as the
+					// hostile site would, so a missing guard shows up as a
+					// stray file rather than a 404.
+					_, _ = w.Write([]byte("tarball"))
+					return
+				}
+				if r.URL.Path != "/api/v1/cookbooks/apache2/versions/latest" {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				body, _ := json.Marshal(map[string]string{"version": version})
+				_, _ = w.Write(body)
+			}))
+			defer srv.Close()
+
+			parent := t.TempDir()
+			work := filepath.Join(parent, "a", "b")
+			if err := os.MkdirAll(work, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(work)
+
+			_, err := mustAnonymousClient(t, srv.URL).Download(context.Background(), DownloadOptions{Cookbook: "apache2"})
+			if err == nil {
+				t.Fatal("Download succeeded, want an error for a version that is a path")
+			}
+			if !strings.Contains(err.Error(), "isn't a valid cookbook version") {
+				t.Errorf("error = %q, want it to explain the version is invalid", err)
+			}
+			var stray []string
+			_ = filepath.WalkDir(parent, func(path string, d os.DirEntry, _ error) error {
+				if !d.IsDir() {
+					stray = append(stray, path)
+				}
+				return nil
+			})
+			if len(stray) != 0 {
+				t.Errorf("Download wrote %v, want nothing written", stray)
+			}
+		})
+	}
+}
+
+func TestDownloadRejectsCookbookNameThatIsAPath(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	t.Chdir(t.TempDir())
+
+	_, err := mustAnonymousClient(t, srv.URL).Download(context.Background(), DownloadOptions{Cookbook: "../evil", Version: "1.0.0"})
+	if err == nil || !strings.Contains(err.Error(), "isn't a valid cookbook name") {
+		t.Fatalf("error = %v, want it to reject the cookbook name", err)
+	}
+}
+
+func TestInstallRejectsLatestVersionThatIsAPath(t *testing.T) {
+	srv := downloadFixtureServer(t, downloadFixture{Cookbook: "apache2", LatestVersion: "../../pwned"})
+	defer srv.Close()
+	_, err := mustAnonymousClient(t, srv.URL).Install(context.Background(), nil, InstallOptions{Cookbook: "apache2"})
+	if err == nil || !strings.Contains(err.Error(), "isn't a valid cookbook version") {
+		t.Fatalf("error = %v, want it to reject the version", err)
 	}
 }

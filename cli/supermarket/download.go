@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	sm "github.com/cinc-project/cinc-supermarket-api"
 )
@@ -69,6 +71,11 @@ func (c *Client) Download(ctx context.Context, opts DownloadOptions) (DownloadRe
 	if opts.Cookbook == "" {
 		return DownloadResult{}, missingCookbookNameError("download")
 	}
+	// The name becomes part of the file name, so refuse one that would
+	// put the tarball in another directory.
+	if !safeFileNamePart(opts.Cookbook) {
+		return DownloadResult{}, fmt.Errorf("%q isn't a valid cookbook name, so we didn't download anything. Cookbook names are letters, numbers, dashes and underscores; check the spelling.", opts.Cookbook)
+	}
 	requested := opts.Version
 	if requested == "" {
 		requested = "latest"
@@ -118,13 +125,37 @@ func (c *Client) resolveDownloadVersion(ctx context.Context, cookbook, version s
 	if err != nil {
 		return "", c.readError(ctx, cookbook, version, "look up the latest version of "+cookbook, err)
 	}
+	if !validVersion(v.Version) {
+		return "", fmt.Errorf("%s says the latest version of %s is %q, which isn't a valid cookbook version (it should look like 1.2.3), so we didn't download it. If that address isn't a Supermarket, fix --supermarket-site or supermarket_site; otherwise ask whoever runs it to check the cookbook.",
+			c.base.String(), cookbook, v.Version)
+	}
 	return v.Version, nil
+}
+
+// versionPattern is the shape of a cookbook version: two or three dot
+// separated numbers, which is all Chef's metadata accepts.
+var versionPattern = regexp.MustCompile(`^\d+\.\d+(\.\d+)?$`)
+
+// validVersion reports whether v is a cookbook version. A version the site
+// hands back becomes part of a file name, so anything else (a path like
+// "../../x" in particular) is refused before it gets that far.
+func validVersion(v string) bool {
+	return versionPattern.MatchString(v)
+}
+
+// safeFileNamePart reports whether s can go into a file name without
+// steering it into another directory.
+func safeFileNamePart(s string) bool {
+	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, `/\`)
 }
 
 // resolveDownloadPath turns the user-supplied --file value (which may
 // be empty, a directory, or a full path) into the absolute target the
 // tarball should land at.
 func resolveDownloadPath(file, cookbook, version string) (string, error) {
+	if !safeFileNamePart(version) {
+		return "", fmt.Errorf("%q isn't a valid cookbook version (it should look like 1.2.3), so we didn't download anything.", version)
+	}
 	name := cookbook + "-" + version + ".tar.gz"
 	if file == "" {
 		cwd, err := os.Getwd()
