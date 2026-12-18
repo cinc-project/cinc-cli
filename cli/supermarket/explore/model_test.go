@@ -203,8 +203,10 @@ func TestApplyCookbooksLoadedAppendsMoreItems(t *testing.T) {
 	m := newTestModel(t, &fakeClient{})
 	m.browse.items = []sm.CookbookSummary{cookbookSummary("a", "x")}
 	m.browse.cursor = 0
+	m.browse.loadingMore = true
+	m.browse.moreID = 7
 	msg := cookbooksLoadedMsg{
-		mode: modeList, sort: sortMostDownloaded, append: true,
+		reqID: 7, mode: modeList, sort: sortMostDownloaded, append: true,
 		page: sm.Page[sm.CookbookSummary]{
 			Start: 1, Total: 2,
 			Items: []sm.CookbookSummary{cookbookSummary("b", "y")},
@@ -512,5 +514,91 @@ func TestPreviewCacheUpdatedFromDetailFetch(t *testing.T) {
 	next, _ := applyCookbookDetail(m, cookbookDetailMsg{name: "nginx", cookbook: cb, target: targetDetail})
 	if next.(model).browse.previewCache["nginx"] != cb {
 		t.Fatal("detail fetch should populate preview cache for fast back-nav")
+	}
+}
+
+// scrolledPrefetch loads a full first page in most-downloaded order, scrolls
+// to the bottom and returns the model plus the load-more response that the
+// prefetch would deliver, renamed so stale entries are easy to spot.
+func scrolledPrefetch(t *testing.T) (model, cookbooksLoadedMsg) {
+	t.Helper()
+	m := newTestModel(t, &fakeClient{})
+	m.browse.sort = sortMostDownloaded
+	first := sm.Page[sm.CookbookSummary]{Start: 0, Total: 1000}
+	for i := range pageSize {
+		first.Items = append(first.Items, cookbookSummary(fmt.Sprintf("dl-%d", i), ""))
+	}
+	next, _ := applyCookbooksLoaded(m, cookbooksLoadedMsg{mode: modeList, sort: sortMostDownloaded, page: first})
+	m = next.(model)
+	next, cmd := moveCursor(m, pageSize)
+	m = next.(model)
+	if !m.browse.loadingMore {
+		t.Fatal("expected a load-more prefetch")
+	}
+	for _, msg := range drainBatch(t, cmd) {
+		if loaded, ok := msg.(cookbooksLoadedMsg); ok && loaded.append {
+			loaded.err = nil
+			loaded.page = sm.Page[sm.CookbookSummary]{Start: pageSize, Total: 1000, Items: []sm.CookbookSummary{cookbookSummary("dl-stale", "")}}
+			return m, loaded
+		}
+	}
+	t.Fatal("the prefetch produced no load-more response")
+	return m, cookbooksLoadedMsg{}
+}
+
+// A load-more page for the old sort that arrives after the user switched
+// sort must not be appended to the new list.
+func TestStaleLoadMoreDroppedAfterSortChange(t *testing.T) {
+	m, stale := scrolledPrefetch(t)
+	next, _ := setSort(m, sortAlphabetical)
+	m = next.(model)
+	if m.browse.loadingMore {
+		t.Error("replacing the list should clear loadingMore so the new list can page")
+	}
+	next, _ = applyCookbooksLoaded(m, cookbooksLoadedMsg{mode: modeList, sort: sortAlphabetical, page: sm.Page[sm.CookbookSummary]{
+		Total: 1, Items: []sm.CookbookSummary{cookbookSummary("alpha", "")},
+	}})
+	m = next.(model)
+	next, _ = applyCookbooksLoaded(m, stale)
+	for _, it := range next.(model).browse.items {
+		if it.Name == "dl-stale" {
+			t.Fatalf("stale page appended to the new list: %+v", next.(model).browse.items)
+		}
+	}
+}
+
+// The same holds after the user starts a search, and even when the user
+// comes back to the original sort before the old page lands.
+func TestStaleLoadMoreDroppedAfterSearchAndBack(t *testing.T) {
+	m, stale := scrolledPrefetch(t)
+	m.browse.searchInput.Focus()
+	m.browse.searchFocused = true
+	next, _ := handleSearchKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	m = next.(model)
+	if m.browse.loadingMore {
+		t.Error("starting a search should clear loadingMore")
+	}
+	next, _ = clearSearch(m)
+	m = next.(model)
+	next, _ = applyCookbooksLoaded(m, cookbooksLoadedMsg{mode: modeList, sort: sortMostDownloaded, page: sm.Page[sm.CookbookSummary]{
+		Total: 1, Items: []sm.CookbookSummary{cookbookSummary("fresh", "")},
+	}})
+	m = next.(model)
+	next, _ = applyCookbooksLoaded(m, stale)
+	if items := next.(model).browse.items; len(items) != 1 || items[0].Name != "fresh" {
+		t.Fatalf("stale page appended to the reloaded list: %+v", items)
+	}
+}
+
+// The load-more response the current list is waiting for still appends.
+func TestCurrentLoadMoreAppends(t *testing.T) {
+	m, more := scrolledPrefetch(t)
+	next, _ := applyCookbooksLoaded(m, more)
+	items := next.(model).browse.items
+	if len(items) != pageSize+1 || items[pageSize].Name != "dl-stale" {
+		t.Fatalf("expected the next page appended, got %d items", len(items))
+	}
+	if next.(model).browse.loadingMore {
+		t.Error("loadingMore should clear once the page lands")
 	}
 }

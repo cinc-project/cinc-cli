@@ -48,6 +48,13 @@ func updateBrowse(m model, msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func applyCookbooksLoaded(m model, msg cookbooksLoadedMsg) (tea.Model, tea.Cmd) {
+	// Drop a load-more page unless it's the one the current list is waiting
+	// for: replacing the list (new sort, search, or clearing a search)
+	// abandons the outstanding request, even if the user has since come
+	// back to the same sort or query.
+	if msg.append && (!m.browse.loadingMore || msg.reqID != m.browse.moreID) {
+		return m, nil
+	}
 	// Drop responses for a sort/mode/query the user has since moved on from.
 	if !msg.append {
 		if msg.mode != m.browse.mode || msg.sort != m.browse.sort || (msg.mode == modeSearch && msg.query != m.browse.query) {
@@ -257,10 +264,20 @@ func handleSearchKey(m model, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	id := m.nextReqID()
 	m.browse.debounceID = id
 	m.browse.mode = modeSearch
+	resetList(&m)
+	return m, tea.Batch(cmd, debounce(searchDebounce, id, newQuery))
+}
+
+// resetList empties the list ahead of loading a new one (another sort, a
+// search, or clearing a search). It abandons any load-more page still in
+// flight, so that page is dropped when it lands and the new list can page.
+func resetList(m *model) {
 	m.browse.loading = true
+	m.browse.loadingMore = false
+	m.browse.moreID = 0
 	m.browse.items = nil
 	m.browse.cursor = 0
-	return m, tea.Batch(cmd, debounce(searchDebounce, id, newQuery))
+	m.browse.preview = nil
 }
 
 func moveCursor(m model, delta int) (tea.Model, tea.Cmd) {
@@ -278,12 +295,13 @@ func moveCursor(m model, delta int) (tea.Model, tea.Cmd) {
 	cmds := []tea.Cmd{schedulePreview(&m)}
 	if m.browse.hasMore && !m.browse.loadingMore && c >= len(m.browse.items)-prefetchTrigger {
 		m.browse.loadingMore = true
+		m.browse.moreID = m.nextReqID()
 		nextStart := m.browse.start + len(m.browse.items)
 		switch m.browse.mode {
 		case modeList:
-			cmds = append(cmds, loadCookbooks(m.ctx, m.client, m.browse.sort, nextStart, m.nextReqID(), true))
+			cmds = append(cmds, loadCookbooks(m.ctx, m.client, m.browse.sort, nextStart, m.browse.moreID, true))
 		case modeSearch:
-			cmds = append(cmds, searchCookbooks(m.ctx, m.client, m.browse.query, nextStart, m.nextReqID(), true))
+			cmds = append(cmds, searchCookbooks(m.ctx, m.client, m.browse.query, nextStart, m.browse.moreID, true))
 		}
 	}
 	return m, tea.Batch(cmds...)
@@ -317,10 +335,7 @@ func setSort(m model, s sortOrder) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.browse.sort = s
-	m.browse.loading = true
-	m.browse.items = nil
-	m.browse.cursor = 0
-	m.browse.preview = nil
+	resetList(&m)
 	return m, loadCookbooks(m.ctx, m.client, s, 0, m.nextReqID(), false)
 }
 
@@ -328,10 +343,7 @@ func clearSearch(m model) (tea.Model, tea.Cmd) {
 	m.browse.query = ""
 	m.browse.searchInput.SetValue("")
 	m.browse.mode = modeList
-	m.browse.loading = true
-	m.browse.items = nil
-	m.browse.cursor = 0
-	m.browse.preview = nil
+	resetList(&m)
 	return m, loadCookbooks(m.ctx, m.client, m.browse.sort, 0, m.nextReqID(), false)
 }
 

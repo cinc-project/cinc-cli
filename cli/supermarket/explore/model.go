@@ -71,6 +71,7 @@ type browseState struct {
 
 	loading        bool
 	loadingMore    bool
+	moreID         uint64 // reqID of the outstanding load-more request
 	previewBusy    bool
 	debounceID     uint64
 	previewID      uint64
