@@ -5,11 +5,13 @@ package remote
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -101,6 +103,9 @@ func (NativeRunner) Run(ctx context.Context, target Target, command string, opts
 		return failed(result, connectError(target.Host, opts.withDefaults(), err))
 	}
 	defer func() { _ = conn.Close() }()
+	if opts.VerifyHost {
+		config.HostKeyAlgorithms = knownHostKeyAlgorithms(verify, host, conn.RemoteAddr())
+	}
 	sshConn, chans, reqs, err := ssh.NewClientConn(conn, host, config.ClientConfig)
 	if err != nil {
 		return failed(result, handshakeError(target.Host, opts.withDefaults(), config.knownHosts, presented, config.offered, err))
@@ -394,6 +399,58 @@ func hostKeyCallback(verify bool) (ssh.HostKeyCallback, string, error) {
 		return nil, "", knownHostsLoadError(path, err)
 	}
 	return callback, path, nil
+}
+
+// probeHostKey is a key no host has. Offering it to the known_hosts
+// callback makes the callback list the keys it does know for the host.
+var probeHostKey = func() ssh.PublicKey {
+	key, err := ssh.NewPublicKey(ed25519.PublicKey(make([]byte, ed25519.PublicKeySize)))
+	if err != nil {
+		panic(err)
+	}
+	return key
+}()
+
+// knownHostKeyAlgorithms returns the host key algorithms to ask the server
+// for, in order: first those of the keys known_hosts lists for this host, so
+// the server presents a key we can check, then the rest, so a server that no
+// longer has any of those keys still shows one and fails as a changed host
+// key rather than as a failed negotiation. This is what ssh does. A server usually has several host keys and
+// OpenSSH records only the one it negotiated, typically Ed25519, while
+// x/crypto on its own asks for ECDSA and RSA first; the server then shows a
+// key known_hosts doesn't list, which reads as a changed host key where `ssh`
+// succeeds. It returns nil, keeping x/crypto's defaults, when known_hosts
+// lists no plain key for the host (an unknown host, or one vouched for only
+// by an @cert-authority line).
+func knownHostKeyAlgorithms(callback ssh.HostKeyCallback, host string, remote net.Addr) []string {
+	keyErr, ok := errors.AsType[*knownhosts.KeyError](callback(host, remote, probeHostKey))
+	if !ok {
+		return nil
+	}
+	var algos []string
+	add := func(algo string) {
+		if !slices.Contains(algos, algo) {
+			algos = append(algos, algo)
+		}
+	}
+	for _, known := range keyErr.Want {
+		switch known.Key.Type() {
+		case ssh.KeyAlgoRSA:
+			// An RSA key signs with any of these; prefer SHA-2, as ssh does.
+			add(ssh.KeyAlgoRSASHA512)
+			add(ssh.KeyAlgoRSASHA256)
+			add(ssh.KeyAlgoRSA)
+		default:
+			add(known.Key.Type())
+		}
+	}
+	if len(algos) == 0 {
+		return nil
+	}
+	for _, algo := range ssh.SupportedAlgorithms().HostKeys {
+		add(algo)
+	}
+	return algos
 }
 
 func expandHome(path string) string {
