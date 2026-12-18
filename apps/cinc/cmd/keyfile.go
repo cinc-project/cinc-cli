@@ -74,7 +74,40 @@ func checkKeyFileDest(flag, path string) error {
 		return fmt.Errorf("we can't save the private key to %s, because the folder %s doesn't exist. Create it with `mkdir -p %s`, or give %s a different path. %s",
 			path, dir, dir, flag, unchanged)
 	}
+	if inFolder, err := probeWritable(path); err != nil {
+		where := "that file"
+		if inFolder {
+			where = "the folder " + dir
+		}
+		reason := "you don't have permission to write to " + where
+		if !errors.Is(err, fs.ErrPermission) {
+			reason = fmt.Sprintf("we couldn't write to %s (%v)", where, err)
+		}
+		return fmt.Errorf("we can't save the private key to %s, because %s. Fix its permissions, or give %s a path you can write to. %s",
+			path, reason, flag, unchanged)
+	}
 	return nil
+}
+
+// probeWritable proves path can be written without changing anything: an
+// existing file is opened for writing without truncating it, and a new one
+// is tried as a temporary file in the same folder, then removed. inFolder
+// says the folder, not an existing file, is what refused.
+func probeWritable(path string) (inFolder bool, err error) {
+	if _, err := os.Stat(path); err == nil {
+		f, err := os.OpenFile(path, os.O_WRONLY, 0)
+		if err != nil {
+			return false, err
+		}
+		return false, f.Close()
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".cinc-key-check-*")
+	if err != nil {
+		return true, err
+	}
+	name := f.Name()
+	_ = f.Close()
+	return true, os.Remove(name)
 }
 
 // keyWriteError explains a private key the server already made but that

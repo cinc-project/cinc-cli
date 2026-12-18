@@ -2,6 +2,7 @@ package suite
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ var clientFamily = family{cases: []testCase{
 	{"clients/create-public-key", []string{"client create", "client key show", "client key list"}, testClientCreatePublicKey},
 	{"clients/create-missing-public-key-file", []string{"client create"}, testClientCreateMissingPublicKeyFile},
 	{"clients/create-invalid-public-key", []string{"client create"}, testClientCreateInvalidPublicKey},
+	{"clients/unwritable-key-file", []string{"client create", "client reregister"}, testClientUnwritableKeyFile},
 	{"clients/create-invalid-name", []string{"client create"}, testClientCreateInvalidName},
 	{"clients/validator", []string{"client create", "client show", "client edit"}, testClientValidator},
 	{"clients/already-exists", []string{"client create"}, testClientAlreadyExists},
@@ -130,6 +132,41 @@ func testClientCreateMissingPublicKeyFile(t *testing.T, _ Target, c *cli) {
 		t.Errorf("the error should name the missing file: %s", r)
 	}
 	wantNotFound(t, c.fail("client", "show", name))
+}
+
+// testClientUnwritableKeyFile gives --key-file a path the user can't write:
+// a read-only folder for create, a read-only key file for reregister. The
+// server sends a private key only once, so the CLI must refuse before the
+// request: the client isn't created, and reregister keeps the old key.
+func testClientUnwritableKeyFile(t *testing.T, _ Target, c *cli) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write anywhere")
+	}
+	roDir := t.TempDir()
+	if err := os.Chmod(roDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(roDir, 0o755) })
+
+	name := uniqueName(t, "client")
+	c.cleanup("client", "delete", name)
+	r := c.fail("client", "create", name, "--key-file", filepath.Join(roDir, "k.pem"))
+	if !strings.Contains(r.stderr, "nothing has changed") {
+		t.Errorf("want the refusal before the request: %s", r)
+	}
+	wantNotFound(t, c.fail("client", "show", name))
+
+	existing := uniqueName(t, "client")
+	keyPath := createClient(c, existing)
+	before := showKey(c, "client", existing, "default").PublicKey
+	if err := os.Chmod(keyPath, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	r = c.fail("client", "reregister", existing, "--key-file", keyPath)
+	if !strings.Contains(r.stderr, "nothing has changed") {
+		t.Errorf("want the refusal before the request: %s", r)
+	}
+	wantSameKey(t, "the default key after a refused reregister", showKey(c, "client", existing, "default").PublicKey, before)
 }
 
 // testClientCreateInvalidPublicKey registers something that is not a public

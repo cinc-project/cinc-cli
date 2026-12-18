@@ -136,6 +136,75 @@ func TestKeyFileDestinationCheckedBeforeTheServer(t *testing.T) {
 	}
 }
 
+// A destination that exists but can't be written (a read-only folder, a
+// read-only key file from an earlier run) is caught before the server
+// makes a key it can only send once.
+func TestKeyFileDestinationMustBeWritable(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs POSIX permissions that apply to the current user")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+	}))
+	defer srv.Close()
+	cfg := writeCreateConfig(t, srv.URL)
+
+	roDir := t.TempDir()
+	if err := os.Chmod(roDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(roDir, 0o755) })
+	inRODir := filepath.Join(roDir, "worker-01.pem")
+	roFile := writeTemp(t, "worker-01.pem", "OLD KEY\n")
+	if err := os.Chmod(roFile, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args  []string
+		wants []string
+	}{
+		{[]string{"client", "create", "worker-01", "--key-file", inRODir},
+			[]string{inRODir, "permission to write", roDir, "nothing has changed"}},
+		{[]string{"client", "reregister", "worker-01", "--key-file", roFile},
+			[]string{roFile, "permission to write", "nothing has changed"}},
+		{[]string{"client", "key", "create", "worker-01", "k", "--key-file", inRODir}, []string{inRODir, "permission to write"}},
+		{[]string{"client", "key", "edit", "worker-01", "k", "--file", writeTemp(t, "regen.json", `{"create_key": true}`), "--key-file", roFile}, []string{roFile, "permission to write"}},
+		{[]string{"user", "create", "alice", "--key-file", inRODir}, []string{inRODir, "permission to write"}},
+		{[]string{"org", "create", "acme", "Acme", "--filename", roFile}, []string{roFile, "--filename", "permission to write"}},
+	} {
+		root := newRootCmd()
+		root.SetOut(new(bytes.Buffer))
+		root.SetArgs(append(tc.args, "--config", cfg))
+		wantAll(t, root.Execute(), tc.wants...)
+	}
+	// The check leaves nothing behind and doesn't touch an existing key.
+	if entries, _ := os.ReadDir(roDir); len(entries) != 0 {
+		t.Errorf("the check left files in %s: %v", roDir, entries)
+	}
+	if b, _ := os.ReadFile(roFile); string(b) != "OLD KEY\n" {
+		t.Errorf("the check changed %s: %q", roFile, b)
+	}
+}
+
+// The writability check must not leave a probe file behind, nor empty an
+// existing key file that reregister is about to replace.
+func TestKeyFileDestinationCheckLeavesNoTrace(t *testing.T) {
+	dir := t.TempDir()
+	if err := checkKeyFileDest("--key-file", filepath.Join(dir, "new.pem")); err != nil {
+		t.Fatalf("writable folder: %v", err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("the check left files in %s: %v", dir, entries)
+	}
+	existing := writeTemp(t, "old.pem", "OLD KEY\n")
+	if err := checkKeyFileDest("--key-file", existing); err != nil {
+		t.Fatalf("writable file: %v", err)
+	}
+	if b, _ := os.ReadFile(existing); string(b) != "OLD KEY\n" {
+		t.Errorf("the check changed %s: %q", existing, b)
+	}
+}
+
 // When the key can't be saved after the server made it, the user must
 // learn the key is lost and how to get a new one.
 func TestEmitPrivateKeyWriteFailureExplainsRecovery(t *testing.T) {
