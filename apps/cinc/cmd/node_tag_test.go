@@ -162,3 +162,35 @@ func TestNodeTagReportsServerState(t *testing.T) {
 		t.Errorf("output = %q, want %q", out, want)
 	}
 }
+
+// Removing a tag the node doesn't have must send no PUT, even when the node
+// has no normal.tags at all: nodes have no optimistic locking, so a needless
+// full-node save can overwrite a concurrent chef-client run.
+func TestNodeTagRemoveAbsentTagSendsNoPut(t *testing.T) {
+	for name, current := range map[string]cinc.Node{
+		"no normal":      {Name: "web01", RunList: []string{}},
+		"no tags":        {Name: "web01", RunList: []string{}, Normal: cinc.Attributes{"role": "web"}},
+		"other tags":     {Name: "web01", RunList: []string{}, Normal: cinc.Attributes{"tags": []any{"prod"}}},
+		"null tags":      {Name: "web01", RunList: []string{}, Normal: cinc.Attributes{"tags": nil}},
+		"empty tag list": {Name: "web01", RunList: []string{}, Normal: cinc.Attributes{"tags": []any{}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var gotPut cinc.Node
+			srv := nodeItemServer(t, "web01", current, &gotPut)
+
+			root := newRootCmd()
+			var buf bytes.Buffer
+			root.SetOut(&buf)
+			root.SetArgs([]string{"node", "tag", "remove", "web01", "ghost", "--config", writeNodeConfig(t, srv.URL)})
+			if err := root.Execute(); err != nil {
+				t.Fatalf("node tag remove: %v", err)
+			}
+			if gotPut.Name != "" {
+				t.Errorf("removing an absent tag sent a PUT: %+v", gotPut)
+			}
+			if !strings.Contains(buf.String(), "nothing to change") {
+				t.Errorf("output = %q, want it to say there's nothing to change", buf.String())
+			}
+		})
+	}
+}
