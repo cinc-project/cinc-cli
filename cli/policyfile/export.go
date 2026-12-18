@@ -92,13 +92,29 @@ func Export(ctx context.Context, fetcher *Fetcher, lock *cinc.PolicyRevision, lo
 
 	result := ExportResult{Dir: destDir, Policy: lock.Name}
 	if archive {
-		archivePath := destDir + ".tar.gz"
-		if err := tarGzDir(destDir, archivePath); err != nil {
+		dir, err := archiveDir(destDir)
+		if err != nil {
+			return ExportResult{}, err
+		}
+		archivePath := dir + ".tar.gz"
+		if err := tarGzDir(dir, archivePath); err != nil {
 			return ExportResult{}, err
 		}
 		result.Archive = archivePath
 	}
 	return result, nil
+}
+
+// archiveDir names destDir so that appending ".tar.gz" puts the archive
+// beside it: "bundle/" becomes "bundle", and "." or ".." become the absolute
+// path of the directory they mean. Appended to as given, they would name a
+// file inside the directory being archived.
+func archiveDir(destDir string) (string, error) {
+	dir := filepath.Clean(destDir)
+	if base := filepath.Base(dir); base == "." || base == ".." {
+		return filepath.Abs(dir)
+	}
+	return dir, nil
 }
 
 // clientRB is the generated local-mode client configuration that selects the
@@ -216,6 +232,12 @@ func tarGzDir(dir, archivePath string) (err error) {
 	}()
 
 	root := filepath.Base(dir)
+	// The archive can still land inside dir (exporting to "/"); it must never
+	// archive itself.
+	self, err := f.Stat()
+	if err != nil {
+		return err
+	}
 	return filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -224,7 +246,7 @@ func tarGzDir(dir, archivePath string) (err error) {
 		if err != nil {
 			return err
 		}
-		if rel == "." {
+		if rel == "." || os.SameFile(info, self) {
 			return nil
 		}
 		hdr, err := tar.FileInfoHeader(info, "")

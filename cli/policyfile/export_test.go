@@ -246,3 +246,63 @@ func TestExportCopiesTheFilesAnUploadSends(t *testing.T) {
 		t.Errorf("alias.rb = %q, want the linked file's content", body)
 	}
 }
+
+// TestExportArchivesADirectoryNamedWithATrailingSlashOrDot exports into
+// "bundle/" and ".". Appending ".tar.gz" to either names a file inside the
+// directory being archived ("bundle/.tar.gz", "..tar.gz"), which then grows
+// while it's walked; the archive belongs beside the directory instead.
+func TestExportArchivesADirectoryNamedWithATrailingSlashOrDot(t *testing.T) {
+	for _, tc := range []struct{ arg, sub, wantArchive string }{
+		{arg: "bundle" + string(filepath.Separator), sub: "bundle", wantArchive: "bundle.tar.gz"},
+		{arg: ".", sub: "here", wantArchive: "here.tar.gz"},
+	} {
+		t.Run(tc.arg, func(t *testing.T) {
+			lockDir := t.TempDir()
+			cb := filepath.Join(lockDir, "cookbooks", "mycb")
+			if err := os.MkdirAll(filepath.Join(cb, "recipes"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(cb, "metadata.rb"), []byte("name 'mycb'\nversion '0.1.0'\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(cb, "recipes", "default.rb"), []byte("log 'hi'\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			lock := &cinc.PolicyRevision{
+				Name: "web", RevisionID: "rev1", RunList: []string{"recipe[mycb]"},
+				CookbookLocks: map[string]cinc.CookbookLock{
+					"mycb": {Version: "0.1.0", Identifier: "abc123", SourceOptions: map[string]any{"path": "cookbooks/mycb"}},
+				},
+			}
+			lockJSON, _ := json.Marshal(lock)
+
+			parent := t.TempDir()
+			work := filepath.Join(parent, tc.sub)
+			if err := os.MkdirAll(work, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.arg == "." {
+				t.Chdir(work)
+			} else {
+				t.Chdir(parent)
+			}
+			f := &Fetcher{CacheRoot: filepath.Join(t.TempDir(), "cache"), LockDir: lockDir}
+			result, err := Export(context.Background(), f, lock, lockJSON, tc.arg, true)
+			if err != nil {
+				t.Fatalf("Export(%q): %v", tc.arg, err)
+			}
+			want := filepath.Join(parent, tc.wantArchive)
+			if abs, _ := filepath.Abs(result.Archive); abs != want {
+				t.Errorf("archive = %s, want %s", result.Archive, want)
+			}
+			dir, cleanup, err := OpenBundle(want)
+			if err != nil {
+				t.Fatalf("OpenBundle(%s): %v", want, err)
+			}
+			defer cleanup()
+			if _, err := os.Stat(filepath.Join(dir, "cookbook_artifacts", "mycb-abc123", "metadata.rb")); err != nil {
+				t.Errorf("archived bundle is missing the cookbook: %v", err)
+			}
+		})
+	}
+}
