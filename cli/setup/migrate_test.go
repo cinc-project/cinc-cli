@@ -445,3 +445,25 @@ client_key      = { secret = "kv/tim", field = "key" }
 		t.Errorf("prod = %v, want it copied as is", prod)
 	}
 }
+
+// knife reads ssl_verify_mode with or without its leading colon and
+// ignores a value it doesn't know. Migration writes a known mode in the
+// canonical spelling and carries an unknown one across as written, for
+// config validate to report, rather than refusing the whole file.
+func TestMigrateChefSSLVerifyMode(t *testing.T) {
+	for in, want := range map[string]string{
+		"verify_none":  ":verify_none",
+		":verify_peer": ":verify_peer",
+		"verify_nnone": "verify_nnone",
+	} {
+		chefPath := writeChefCredentials(t, "[default]\nchef_server_url = \"https://chef.example.com/organizations/acme\"\nclient_name = \"tim\"\nclient_key = \"/keys/tim.pem\"\nssl_verify_mode = \""+in+"\"\n")
+		cincPath := filepath.Join(t.TempDir(), "credentials")
+		if _, err := MigrateChef(chefPath, cincPath); err != nil {
+			t.Errorf("MigrateChef with ssl_verify_mode %q: %v", in, err)
+			continue
+		}
+		if body := readFile(t, cincPath); !strings.Contains(body, `ssl_verify_mode = "`+want+`"`) {
+			t.Errorf("ssl_verify_mode %q migrated as:\n%s\nwant %q", in, body, want)
+		}
+	}
+}

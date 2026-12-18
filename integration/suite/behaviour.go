@@ -36,6 +36,7 @@ var cliFamily = family{cases: []testCase{
 	{"cli/trusted-certs-chef-fallback", []string{"config validate", "node list"}, testTrustedCertsChefFallback},
 	{"cli/tls-untrusted", []string{"config validate", "node list"}, testTLSUntrusted},
 	{"cli/tls-verify-none", []string{"config validate", "node list"}, testTLSVerifyNone},
+	{"cli/tls-verify-none-without-colon", []string{"node list"}, testTLSVerifyNoneWithoutColon},
 	{"cli/client-key-tilde", []string{"config validate", "node list"}, testClientKeyTilde},
 	{"cli/config-create-then-use", []string{"config create", "config validate", "node create", "node show"}, testConfigCreateThenUse},
 	{"cli/config-create-symlinked-file", []string{"config create", "node list"}, testConfigCreateSymlinkedFile},
@@ -64,6 +65,7 @@ var cliFamily = family{cases: []testCase{
 	{"cli/migration-prefers-cinc-server-url", []string{"node list"}, testMigrationPrefersCincServerURL},
 	{"cli/migration-all-or-nothing", []string{"node list"}, testMigrationAllOrNothing},
 	{"cli/migration-keeps-invalid-ssl-mode", []string{"config validate"}, testMigrationKeepsInvalidSSLMode},
+	{"cli/migration-canonical-ssl-mode", []string{"config validate"}, testMigrationCanonicalSSLMode},
 	{"cli/migration-orgless-server-url", []string{"node list"}, testMigrationOrglessServerURL},
 	{"cli/migration-unusable-chef-file", []string{"node list"}, testMigrationUnusableChefFile},
 	{"cli/migration-chef19-extras", []string{"node list"}, testMigrationChef19Extras},
@@ -231,7 +233,7 @@ func testConfigValidateLocalFailures(t *testing.T, tgt Target, c *cli) {
 	behAppendProfile(t, path, "good", base)
 	behAppendProfile(t, path, "nokeyfile", behWith(base, "client_key", filepath.Join(t.TempDir(), "missing.pem")))
 	behAppendProfile(t, path, "noorg", behWith(base, "cinc_server_url", c.tgt.ServerURL))
-	behAppendProfile(t, path, "badssl", behWith(base, "ssl_verify_mode", "verify_peer"))
+	behAppendProfile(t, path, "badssl", behWith(base, "ssl_verify_mode", "verify_pear"))
 	behAppendProfile(t, path, "noname", behWith(base, "client_name", ""))
 
 	rep, _ := c.validate(path)
@@ -385,8 +387,18 @@ func testTLSUntrusted(t *testing.T, tgt Target, c *cli) {
 // reports the insecure mode as a warning in its own check instead of
 // printing that warning line.
 func testTLSVerifyNone(t *testing.T, tgt Target, c *cli) {
+	testTLSVerifyNoneSpelled(t, tgt, c, ":verify_none")
+}
+
+// testTLSVerifyNoneWithoutColon is testTLSVerifyNone with the spelling
+// chef-config also accepts, "verify_none", which knife-written files use.
+func testTLSVerifyNoneWithoutColon(t *testing.T, tgt Target, c *cli) {
+	testTLSVerifyNoneSpelled(t, tgt, c, "verify_none")
+}
+
+func testTLSVerifyNoneSpelled(t *testing.T, tgt Target, c *cli, mode string) {
 	b := behBareCLI(c)
-	behAppendProfile(t, b.credentialsPath(), "default", behWith(b.adminFields(tgt.Org), "ssl_verify_mode", ":verify_none"))
+	behAppendProfile(t, b.credentialsPath(), "default", behWith(b.adminFields(tgt.Org), "ssl_verify_mode", mode))
 
 	r := b.exec(runOpts{}, "node", "list", "--format", "json")
 	if r.exitCode != 0 {

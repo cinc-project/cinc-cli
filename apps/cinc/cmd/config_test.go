@@ -246,15 +246,21 @@ cinc_server_url = "%s/organizations/acme"
 
 func TestConfigValidateCommandWarnsOnInsecureSSLVerifyMode(t *testing.T) {
 	// :verify_none is a warning, not a failure: a yellow check with a note, and
-	// the profile stays VALID.
+	// the profile stays VALID. knife's colon-less spelling means the same.
+	for _, mode := range []string{":verify_none", "verify_none"} {
+		t.Run(mode, func(t *testing.T) { testConfigValidateWarnsOnInsecureSSLVerifyMode(t, mode) })
+	}
+}
+
+func testConfigValidateWarnsOnInsecureSSLVerifyMode(t *testing.T, mode string) {
 	srv := configValidateServer(t, http.StatusOK)
 	cfgPath := writeValidateConfig(t, fmt.Sprintf(`
 [default]
 client_name = "tim"
 client_key = %q
 cinc_server_url = "%s/organizations/acme"
-ssl_verify_mode = ":verify_none"
-`, writeTestKey(t), srv.URL))
+ssl_verify_mode = %q
+`, writeTestKey(t), srv.URL, mode))
 
 	root := newRootCmd()
 	var out bytes.Buffer

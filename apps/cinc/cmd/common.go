@@ -559,6 +559,9 @@ func realRunFirstRunConfigure(cmd *cobra.Command, cincPath string) error {
 	if answers.ClientKey, err = config.ExpandHome(answers.ClientKey); err != nil {
 		return err
 	}
+	if _, err := config.ParseSSLVerifyMode(answers.SSLVerifyMode); err != nil {
+		return err
+	}
 	if answers.ReplaceFile {
 		if err := clearCredentials(answers.ConfigPath); err != nil {
 			return err

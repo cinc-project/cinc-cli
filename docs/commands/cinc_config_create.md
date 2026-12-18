@@ -23,7 +23,7 @@ cinc config create
       --client-name string        client name used to sign API requests
   -h, --help[=true|false]         help for create
       --server-url string         Cinc Server URL including /organizations/<org>
-      --ssl-verify-mode string    optional SSL verify mode such as :verify_peer or :verify_none
+      --ssl-verify-mode string    optional SSL verify mode, :verify_peer or :verify_none (the leading colon is optional)
       --supermarket-site string   Chef Supermarket URL for cookbook uploads
 ```
 

@@ -166,3 +166,21 @@ func TestNewExpandsTildeInClientKey(t *testing.T) {
 		t.Fatalf("New with client_key under ~: %v", err)
 	}
 }
+
+// knife accepts ssl_verify_mode without the leading colon; so does cinc.
+func TestNewSkipsTLSVerificationForVerifyNoneWithoutColon(t *testing.T) {
+	buf := withCapturedTLSWarn(t)
+	p := config.Profile{
+		ServerURL:     "https://chef.example.com",
+		Org:           "acme",
+		ClientName:    "tim",
+		KeyPath:       writeKeyFile(t),
+		SSLVerifyMode: "verify_none",
+	}
+	if _, err := New(p); err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if !strings.Contains(buf.String(), "verification is disabled") {
+		t.Errorf("verify_none without a colon should disable verification, got warning %q", buf.String())
+	}
+}

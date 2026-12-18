@@ -1086,3 +1086,31 @@ func TestConfigureKeyOnlyUpdateKeepsServerURL(t *testing.T) {
 		})
 	}
 }
+
+// A mistyped --ssl-verify-mode is refused before anything is written,
+// and the colon-less spelling knife accepts is saved in canonical form.
+func TestConfigCreateValidatesSSLVerifyMode(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cfgPath := filepath.Join(t.TempDir(), "credentials")
+	base := []string{"config", "create", "--config", cfgPath, "--client-name", "tim", "--client-key", "/keys/tim.pem",
+		"--server-url", "https://a.example.test/organizations/acme"}
+
+	_, _, err := runRoot(t, append(base, "--ssl-verify-mode", "bogus")...)
+	if err == nil || !strings.Contains(err.Error(), "bogus") || !strings.Contains(err.Error(), ":verify_peer") {
+		t.Fatalf("config create --ssl-verify-mode bogus = %v, want it refused", err)
+	}
+	if _, statErr := os.Stat(cfgPath); statErr == nil {
+		t.Errorf("a refused config create wrote %s", cfgPath)
+	}
+
+	if _, _, err := runRoot(t, append(base, "--ssl-verify-mode", "verify_none")...); err != nil {
+		t.Fatalf("config create --ssl-verify-mode verify_none: %v", err)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Profiles["default"].SSLVerifyMode; got != ":verify_none" {
+		t.Errorf("ssl_verify_mode = %q, want :verify_none", got)
+	}
+}

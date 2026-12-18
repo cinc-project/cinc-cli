@@ -90,7 +90,7 @@ func TestClearCredentialsExplainsFailure(t *testing.T) {
 func TestConfigValidateChecksExplainEachProblem(t *testing.T) {
 	cfgPath := writeValidateConfig(t, `
 [nothing]
-ssl_verify_mode = "verify_peer"
+ssl_verify_mode = "verify_pear"
 
 [orgless]
 client_name     = "tim"
@@ -103,7 +103,7 @@ cinc_server_url = "https://cinc.example.com"
 		"✗ Client name is configured: client_name isn't set",
 		"✗ Client key is configured: client_key isn't set",
 		"✗ An endpoint is configured: this profile doesn't name a server. Set cinc_server_url",
-		`✗ ssl_verify_mode is valid: ssl_verify_mode is "verify_peer"`, ":verify_peer",
+		`✗ ssl_verify_mode is valid: ssl_verify_mode "verify_pear" isn't a mode we know`, ":verify_peer",
 		"✗ Server URL is valid: https://cinc.example.com doesn't say which organization",
 		"✗ Client key file is readable: there's no file at /does/not/exist.pem",
 	)
