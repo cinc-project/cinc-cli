@@ -105,3 +105,33 @@ func TestCookbookDownloadAcceptsExplicitVersion(t *testing.T) {
 		t.Errorf("expected cookbook downloaded to nginx-1.2.0/: %v", err)
 	}
 }
+
+// A server that answers with a version holding a path must not be able to
+// put the cookbook outside --dir.
+func TestCookbookDownloadRejectsVersionThatIsAPath(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/organizations/acme/cookbooks/nginx/_latest", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"cookbook_name":"nginx","name":"nginx-x","version":"../../../../pwned","root_files":[]}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	parent := t.TempDir()
+	destParent := filepath.Join(parent, "a", "b")
+	if err := os.MkdirAll(destParent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := newRootCmd()
+	root.SetOut(&bytes.Buffer{})
+	root.SetErr(&bytes.Buffer{})
+	root.SetArgs([]string{"cookbook", "download", "nginx", "--dir", destParent, "--config", writeCreateConfig(t, srv.URL)})
+
+	err := root.Execute()
+	if err == nil || !strings.Contains(err.Error(), "isn't a valid cookbook version") {
+		t.Fatalf("error = %v, want the version refused", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(parent, "pwned")); statErr == nil {
+		t.Fatal("cookbook download created a directory outside --dir")
+	}
+}

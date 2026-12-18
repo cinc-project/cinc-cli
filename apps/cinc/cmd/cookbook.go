@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	cinc "github.com/cinc-project/cinc-api"
 
@@ -59,6 +60,11 @@ cinc cookbook download nginx 1.2.0 --dir ./cookbooks`,
 			cb, _, err := c.Cookbooks.Get(cmd.Context(), name, version)
 			if err != nil {
 				return err
+			}
+			// The version comes from the server and names the directory,
+			// so one holding a path can't be allowed to leave --dir.
+			if cb.Version == "" || cb.Version == "." || cb.Version == ".." || strings.ContainsAny(cb.Version, `/\`) {
+				return fmt.Errorf("the server says %s's version is %q, which isn't a valid cookbook version (it should look like 1.2.3), so we didn't download it. Check that your profile's cinc_server_url points at a Cinc Server.", name, cb.Version)
 			}
 			destDir := filepath.Join(dir, name+"-"+cb.Version)
 			if err := c.Cookbooks.DownloadFiles(cmd.Context(), cb, destDir); err != nil {
