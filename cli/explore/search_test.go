@@ -56,14 +56,16 @@ func TestDataBagItemsAreSearchableByBagName(t *testing.T) {
 // the item's id, so the identity must be that id, not the wrapper's
 // data_bag_item_<bag>_<id> name.
 func TestSearchRowIdentityUnwrapsDataBagItems(t *testing.T) {
-	for raw, want := range map[string]string{
-		`{"name":"data_bag_item_creds_alice","json_class":"Chef::DataBagItem","chef_type":"data_bag_item","data_bag":"creds","raw_data":{"id":"alice","pw":"x"}}`: "alice",
-		`{"id":"bob","pw":"y"}`:   "bob",
-		`{"name":"web01"}`:        "web01",
-		`{"name":"web","id":"x"}`: "web",
+	for _, tc := range []struct{ index, raw, want string }{
+		{"creds", `{"name":"data_bag_item_creds_alice","json_class":"Chef::DataBagItem","chef_type":"data_bag_item","data_bag":"creds","raw_data":{"id":"alice","pw":"x"}}`, "alice"},
+		{"creds", `{"id":"bob","pw":"y"}`, "bob"},
+		// A data bag item's own "name" field is not its key.
+		{"users", `{"name":"data_bag_item_users_carol","json_class":"Chef::DataBagItem","chef_type":"data_bag_item","data_bag":"users","raw_data":{"id":"carol","name":"Carol Jones"}}`, "carol"},
+		{"node", `{"name":"web01"}`, "web01"},
+		{"role", `{"name":"web","id":"x"}`, "web"},
 	} {
-		if got := searchRowIdentity([]byte(raw)); got != want {
-			t.Errorf("searchRowIdentity(%s) = %q, want %q", raw, got, want)
+		if got := searchRowIdentity(tc.index, []byte(tc.raw)); got != tc.want {
+			t.Errorf("searchRowIdentity(%s, %s) = %q, want %q", tc.index, tc.raw, got, tc.want)
 		}
 	}
 }

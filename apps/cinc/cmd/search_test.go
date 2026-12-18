@@ -420,3 +420,46 @@ func TestSearchNodePlatformFollowsAttributePrecedence(t *testing.T) {
 		t.Errorf("table missing the override platform:\n%s", out)
 	}
 }
+
+// A data bag item is keyed by its id. An item that also has a "name" field
+// (a user's display name, say) must still be listed by id, in -i, the table
+// and -a output alike.
+func TestSearchDataBagItemNamedByID(t *testing.T) {
+	rows := []any{
+		wrappedItem("users", map[string]any{"id": "alice", "name": "Alice Smith", "shell": "zsh"}),
+	}
+	srv := searchServer(t, "users", 1, rows, nil)
+
+	for _, args := range [][]string{
+		{"users", "*:*", "-i"},
+		{"users", "*:*"},
+		{"users", "*:*", "-a", "shell"},
+	} {
+		out, err := runSearchCmd(t, srv.URL, args...)
+		if err != nil {
+			t.Fatalf("cinc search %v: %v\n%s", args, err, out)
+		}
+		if !strings.Contains(out, "alice") {
+			t.Errorf("cinc search %v: item id missing:\n%s", args, out)
+		}
+		if args[len(args)-1] == "-i" && out != "alice\n" {
+			t.Errorf("cinc search %v = %q, want the item id", args, out)
+		}
+		if strings.Contains(out, "Alice Smith") {
+			t.Errorf("cinc search %v shows the name field where the id belongs:\n%s", args, out)
+		}
+	}
+}
+
+// A node with an "id" attribute is still listed by name.
+func TestSearchNodeNamedByName(t *testing.T) {
+	rows := []any{map[string]any{"name": "web01", "id": "something-else"}}
+	srv := searchServer(t, "node", 1, rows, nil)
+	out, err := runSearchCmd(t, srv.URL, "node", "*:*", "-i")
+	if err != nil {
+		t.Fatalf("cinc search node -i: %v\n%s", err, out)
+	}
+	if out != "web01\n" {
+		t.Errorf("node -i = %q, want web01", out)
+	}
+}

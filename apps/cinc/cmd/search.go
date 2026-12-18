@@ -70,7 +70,7 @@ cinc search node 'role:web'`,
 			case format == printer.FormatJSON:
 				return printer.New(out, format).Value(result)
 			case idOnly:
-				return printer.New(out, format).List(searchIDs(result.Rows))
+				return printer.New(out, format).List(searchIDs(index, result.Rows))
 			default:
 				renderSearchTable(out, index, attrs, result)
 				return nil
@@ -131,23 +131,40 @@ func objectMap(raw json.RawMessage) map[string]any {
 	return m
 }
 
-// searchIDs returns the sorted identities (name, falling back to id) of rows.
-func searchIDs(rows []json.RawMessage) []string {
+// searchIDs returns the sorted identities of rows (see rowIdentity).
+func searchIDs(index string, rows []json.RawMessage) []string {
 	ids := make([]string, 0, len(rows))
 	for _, raw := range rows {
-		ids = append(ids, rowIdentity(objectMap(raw)))
+		ids = append(ids, rowIdentity(index, objectMap(raw)))
 	}
 	slices.Sort(ids)
 	return ids
 }
 
-// rowIdentity returns an object's name, or its id when there is no name (data
-// bag items are keyed by id).
-func rowIdentity(obj map[string]any) string {
-	if name := cellString(obj["name"]); name != "" {
-		return name
+// builtinIndex reports whether index is one of the server's own indexes,
+// whose objects are keyed by name. Any other index is a data bag, whose
+// items are keyed by id.
+func builtinIndex(index string) bool {
+	switch index {
+	case "node", "role", "environment", "client":
+		return true
 	}
-	return cellString(obj["id"])
+	return false
+}
+
+// rowIdentity returns the key an object is stored under: its name on the
+// built-in indexes, its id in a data bag. A data bag item's "name" is just
+// one of its own fields (a user's display name, say), so it never stands in
+// for the id. Each falls back to the other when its own key is missing.
+func rowIdentity(index string, obj map[string]any) string {
+	first, second := "name", "id"
+	if !builtinIndex(index) {
+		first, second = "id", "name"
+	}
+	if v := cellString(obj[first]); v != "" {
+		return v
+	}
+	return cellString(obj[second])
 }
 
 // searchColumn is one rendered column: a header and how to pull its cell.
@@ -171,7 +188,7 @@ func renderSearchTable(out interface{ Write([]byte) (int, error) }, index string
 		for i, col := range columns {
 			cells[i] = col.get(obj)
 		}
-		lines = append(lines, line{id: rowIdentity(obj), cells: cells})
+		lines = append(lines, line{id: rowIdentity(index, obj), cells: cells})
 	}
 	sort.Slice(lines, func(i, j int) bool { return lines[i].id < lines[j].id })
 
@@ -203,15 +220,20 @@ func renderSearchTable(out interface{ Write([]byte) (int, error) }, index string
 // searchColumns picks the columns for an index. With -a the columns are name
 // plus the requested attributes; otherwise a curated set per known index.
 func searchColumns(index string, attrs []string) []searchColumn {
+	identity := func(o map[string]any) string { return rowIdentity(index, o) }
 	if len(attrs) > 0 {
-		cols := []searchColumn{{header: "NAME", get: func(o map[string]any) string { return rowIdentity(o) }}}
+		header := "NAME"
+		if !builtinIndex(index) {
+			header = "ID"
+		}
+		cols := []searchColumn{{header: header, get: identity}}
 		for _, a := range attrs {
 			cols = append(cols, searchColumn{header: strings.ToUpper(a), get: func(o map[string]any) string { return cellString(o[a]) }})
 		}
 		return cols
 	}
 
-	name := searchColumn{header: "NAME", get: func(o map[string]any) string { return rowIdentity(o) }}
+	name := searchColumn{header: "NAME", get: identity}
 	switch index {
 	case "node":
 		return []searchColumn{
@@ -241,7 +263,7 @@ func searchColumns(index string, attrs []string) []searchColumn {
 		// Data bag items (and any unknown index) are arbitrary JSON keyed by
 		// id; summarize the top-level keys.
 		return []searchColumn{
-			{header: "ID", get: func(o map[string]any) string { return rowIdentity(o) }},
+			{header: "ID", get: identity},
 			{header: "KEYS", get: itemKeys},
 		}
 	}
@@ -335,12 +357,10 @@ func mapCount(v any) string {
 
 // indexNoun maps a search index to a human noun for the footer.
 func indexNoun(index string) string {
-	switch index {
-	case "node", "role", "environment", "client":
+	if builtinIndex(index) {
 		return index
-	default:
-		return "result"
 	}
+	return "result"
 }
 
 func plural(noun string) string { return noun + "s" }
