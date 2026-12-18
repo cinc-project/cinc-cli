@@ -2,6 +2,7 @@ package nodeedit
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -258,5 +259,62 @@ func TestCommittedNilWhenAborted(t *testing.T) {
 	m := ctrlC(newCreateForm(t))
 	if m.Committed() != nil {
 		t.Error("an aborted form must not produce committed JSON")
+	}
+}
+
+// diveToNormalPort walks the form to the attributes editor and opens the
+// inline edit of normal.port.
+func diveToNormalPort(t *testing.T) Model {
+	t.Helper()
+	m := newForm(t, &cinc.Node{Name: "web01", Normal: cinc.Attributes{"port": 80}})
+	for range 5 {
+		m = down(m)
+	}
+	if m.focus != focusAttrs {
+		t.Fatalf("expected focus on attributes, got %v", m.focus)
+	}
+	m = enter(m) // dive into the attributes
+	m = down(m)  // "normal" key -> normal block
+	m = down(m)  // -> "port" key
+	m = down(m)  // -> 80
+	m = enter(m) // inline edit of the value
+	if !m.attrs.Editing() {
+		t.Fatal("expected an open inline edit")
+	}
+	return m
+}
+
+// Saving with Ctrl-D while an attribute edit is still open keeps that edit.
+func TestFormSaveAppliesOpenAttributeEdit(t *testing.T) {
+	m := diveToNormalPort(t)
+	m = keyType(m, tea.KeyBackspace)
+	m = keyType(m, tea.KeyBackspace)
+	m = typeRunes(m, "443")
+	m = ctrlD(m)
+	if !m.Finished() {
+		t.Fatalf("expected the form to save, err=%q", m.errMsg)
+	}
+	if !m.Changed() {
+		t.Fatal("the open attribute edit was dropped: form reports unchanged")
+	}
+	if got := fmt.Sprint(m.Result().Normal["port"]); got != "443" {
+		t.Errorf("normal.port = %v, want 443", got)
+	}
+}
+
+// An open attribute edit that isn't valid JSON blocks the save and stays
+// open, so nothing is lost.
+func TestFormSaveRejectsInvalidOpenAttributeEdit(t *testing.T) {
+	m := diveToNormalPort(t)
+	m = typeRunes(m, "x")
+	m = ctrlD(m)
+	if m.Finished() {
+		t.Fatal("an invalid open edit should keep the form open")
+	}
+	if m.errMsg == "" {
+		t.Error("expected an inline error")
+	}
+	if !m.dived || m.focus != focusAttrs || !m.attrs.Editing() {
+		t.Errorf("expected to stay in the open attribute edit: dived=%v focus=%v editing=%v", m.dived, m.focus, m.attrs.Editing())
 	}
 }

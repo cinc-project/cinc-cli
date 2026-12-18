@@ -241,12 +241,16 @@ func (m Model) beginEdit() Model {
 }
 
 // enterArray moves the cursor to the array's first entry so the user
-// navigates and edits entries as a list. An empty array gains a first
-// (null) entry, so "open" always lands on a real, editable entry.
+// navigates and edits entries as a list. An empty array has no entry to
+// land on, so it opens as a block edit of "[]" instead: opening it must not
+// change the document, or a placeholder would be saved as [null].
 func (m Model) enterArray(path []int) Model {
 	if arr := m.root.at(path); len(arr.elems) == 0 {
-		m.root.addElem(path, nullNode())
-		m.rebuild()
+		m.textarea.SetValue(string(arr.bytes()))
+		m.textarea.Focus()
+		m.blockPath = path
+		m.state = stBlockEdit
+		return m
 	}
 	m.cursor = m.findValueUnit(childPath(path, 0))
 	return m
@@ -320,21 +324,7 @@ func (m Model) deleteNode() Model {
 func (m Model) updateInlineEdit(k tea.KeyMsg) (Model, tea.Cmd) {
 	switch k.Type {
 	case tea.KeyEnter:
-		val := m.input.Value()
-		if m.editKey {
-			m.root.setKeyAt(m.editPath, val)
-		} else {
-			parsed, err := parseTree([]byte(val))
-			if err != nil {
-				m.errMsg = err.Error()
-				return m, nil
-			}
-			m.root.replaceValueAt(m.editPath, parsed)
-		}
-		m.input.Blur()
-		m.errMsg = ""
-		m.state = stNavigating
-		m.rebuild()
+		m, _ = m.applyInline()
 		return m, nil
 	case tea.KeyEsc:
 		m.input.Blur()
@@ -349,18 +339,61 @@ func (m Model) updateInlineEdit(k tea.KeyMsg) (Model, tea.Cmd) {
 
 // ----- whole-block edit ------------------------------------------------
 
+// applyInline writes the open key/scalar edit into the tree and returns to
+// navigation. An invalid scalar keeps the edit open with the error shown.
+func (m Model) applyInline() (Model, error) {
+	val := m.input.Value()
+	if m.editKey {
+		m.root.setKeyAt(m.editPath, val)
+	} else {
+		parsed, err := parseTree([]byte(val))
+		if err != nil {
+			m.errMsg = err.Error()
+			return m, err
+		}
+		m.root.replaceValueAt(m.editPath, parsed)
+	}
+	m.input.Blur()
+	m.errMsg = ""
+	m.state = stNavigating
+	m.rebuild()
+	return m, nil
+}
+
+// applyBlock writes the open whole-block edit into the tree and returns to
+// navigation. Invalid JSON keeps the edit open with the error shown.
+func (m Model) applyBlock() (Model, error) {
+	parsed, err := parseTree([]byte(m.textarea.Value()))
+	if err != nil {
+		m.errMsg = err.Error()
+		return m, err
+	}
+	m.root.replaceValueAt(m.blockPath, parsed)
+	m.errMsg = ""
+	m.state = stNavigating
+	m.rebuild()
+	return m, nil
+}
+
+// ApplyPending folds an open inline or block edit into the document, as if
+// the user had pressed Enter (inline) or Ctrl-D (block). Embedding code calls
+// it before reading Value to save, so an edit still being typed isn't lost.
+// If the open edit isn't valid JSON it stays open and the error is returned.
+// With no open edit it does nothing.
+func (m Model) ApplyPending() (Model, error) {
+	switch m.state {
+	case stInlineEdit:
+		return m.applyInline()
+	case stBlockEdit:
+		return m.applyBlock()
+	}
+	return m, nil
+}
+
 func (m Model) updateBlockEdit(k tea.KeyMsg) (Model, tea.Cmd) {
 	switch k.Type {
 	case tea.KeyCtrlD:
-		parsed, err := parseTree([]byte(m.textarea.Value()))
-		if err != nil {
-			m.errMsg = err.Error()
-			return m, nil
-		}
-		m.root.replaceValueAt(m.blockPath, parsed)
-		m.errMsg = ""
-		m.state = stNavigating
-		m.rebuild()
+		m, _ = m.applyBlock()
 		return m, nil
 	case tea.KeyEsc:
 		m.errMsg = ""
