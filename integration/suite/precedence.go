@@ -39,12 +39,12 @@ func testConfigValidateProfileFlag(t *testing.T, _ Target, c *cli) {
 	}
 }
 
-// testSSLVerifyModeTypo sets ssl_verify_mode = "verify_none", without the
-// leading colon knife requires. Only the exact ":verify_none" turns
+// testSSLVerifyModeTypo sets ssl_verify_mode = "verify_nnone", a mode that
+// doesn't exist. Only :verify_none (with or without its colon) turns
 // certificate checks off, so the typo never weakens TLS: commands verify as
 // usual and print no warning about skipped checks.
 func testSSLVerifyModeTypo(t *testing.T, tgt Target, c *cli) {
-	behAppendProfile(t, c.credentialsPath(), "typo", behWith(c.adminFields(tgt.Org), "ssl_verify_mode", "verify_none"))
+	behAppendProfile(t, c.credentialsPath(), "typo", behWith(c.adminFields(tgt.Org), "ssl_verify_mode", "verify_nnone"))
 	r := c.exec(runOpts{}, "node", "list", "--profile", "typo")
 	if strings.Contains(strings.ToLower(r.stderr), "verif") && strings.Contains(strings.ToLower(r.stderr), "warning") {
 		t.Errorf("a mistyped ssl_verify_mode must not turn off certificate checks: %s", r)
@@ -61,7 +61,7 @@ func testSSLVerifyModeTypo(t *testing.T, tgt Target, c *cli) {
 	empty := filepath.Join(c.home, "no-certs")
 	writeFile(t, filepath.Join(empty, "README.txt"), "no certificates here\n")
 	behAppendProfile(t, c.credentialsPath(), "typo-untrusted",
-		behWith(behWith(c.adminFields(tgt.Org), "ssl_verify_mode", "verify_none"), "trusted_certs_dir", empty))
+		behWith(behWith(c.adminFields(tgt.Org), "ssl_verify_mode", "verify_nnone"), "trusted_certs_dir", empty))
 	r = c.fail("node", "list", "--profile", "typo-untrusted")
 	if !strings.Contains(strings.ToLower(r.stderr), "certificate") {
 		t.Errorf("a mistyped ssl_verify_mode should still verify the server's certificate: %s", r)

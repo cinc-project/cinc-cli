@@ -127,11 +127,18 @@ func MigrateChef(chefPath, cincPath string) (int, error) {
 		if err := identity.ValidateIdentity(); err != nil {
 			return 0, fail(err)
 		}
-		profile, err := config.NewProfile(serverURL, rp.ClientName, rp.KeyPath, rp.SSLVerifyMode, rp.SupermarketSite)
+		profile, err := config.NewProfile(serverURL, rp.ClientName, rp.KeyPath, "", rp.SupermarketSite)
 		if err != nil {
 			return 0, fail(fmt.Errorf("The %q profile has a problem: %w", name, err))
 		}
 		profile.RawServerURL = orgless
+		// A known mode is written in its canonical spelling. knife ignores
+		// one it doesn't know, so that is carried across as written for
+		// config validate to report rather than failing the migration.
+		profile.SSLVerifyMode = rp.SSLVerifyMode
+		if mode, err := config.ParseSSLVerifyMode(rp.SSLVerifyMode); err == nil {
+			profile.SSLVerifyMode = mode
+		}
 		// NewProfile only takes the core connection fields, so carry the
 		// remaining keys cinc models across by hand.
 		profile.SecretFile = rp.SecretFile

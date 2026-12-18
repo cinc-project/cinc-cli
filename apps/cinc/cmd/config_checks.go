@@ -149,14 +149,15 @@ var profileChecks = []profileCheck{
 		name:    "ssl_verify_mode is valid",
 		applies: func(p config.Profile) bool { return p.SSLVerifyMode != "" },
 		run: func(_ context.Context, p config.Profile) checkOutcome {
-			switch p.SSLVerifyMode {
-			case ":verify_peer":
-				return pass()
-			case ":verify_none":
+			// knife's spelling without the leading colon is the same mode.
+			mode, err := config.ParseSSLVerifyMode(p.SSLVerifyMode)
+			switch {
+			case err != nil:
+				return fail(err.Error())
+			case mode == config.SSLVerifyNone:
 				return warn("Insecure :verify_none mode configured")
-			default:
-				return fail(fmt.Sprintf("ssl_verify_mode is %q, but it has to be :verify_peer (check the server's certificate) or :verify_none (don't check it, which is insecure). Note the leading colon", p.SSLVerifyMode))
 			}
+			return pass()
 		},
 	},
 	{

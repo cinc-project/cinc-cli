@@ -178,17 +178,35 @@ func testMigrationAllOrNothing(t *testing.T, tgt Target, c *cli) {
 // rather than guessing, and config validate is where the user finds out.
 func testMigrationKeepsInvalidSSLMode(t *testing.T, _ Target, c *cli) {
 	b := behBareCLI(c)
-	behChefCredentials(t, b, "ssl_verify_mode = \"verify_none\"\n")
+	behChefCredentials(t, b, "ssl_verify_mode = \"verify_nnone\"\n")
 	migrateOnFirstRun(t, b)
 
-	if written := behReadFile(t, b.credentialsPath()); !strings.Contains(written, `ssl_verify_mode = "verify_none"`) {
+	if written := behReadFile(t, b.credentialsPath()); !strings.Contains(written, `ssl_verify_mode = "verify_nnone"`) {
 		t.Errorf("migration should carry ssl_verify_mode across as written:\n%s", written)
 	}
 	rep, _ := b.validate()
 	if rep.Valid {
-		t.Errorf("config validate should reject ssl_verify_mode = \"verify_none\": %+v", rep)
+		t.Errorf("config validate should reject ssl_verify_mode = \"verify_nnone\": %+v", rep)
 	}
 	rep.profile(t, "default").wantCheck(t, checkSSLMode, false)
+}
+
+// testMigrationCanonicalSSLMode migrates ssl_verify_mode = "verify_peer",
+// the spelling without a colon that chef-config accepts. It is the same
+// mode, so it is written in the canonical form and validates.
+func testMigrationCanonicalSSLMode(t *testing.T, _ Target, c *cli) {
+	b := behBareCLI(c)
+	behChefCredentials(t, b, "ssl_verify_mode = \"verify_peer\"\n")
+	migrateOnFirstRun(t, b)
+
+	if written := behReadFile(t, b.credentialsPath()); !strings.Contains(written, `ssl_verify_mode = ":verify_peer"`) {
+		t.Errorf("migration should write ssl_verify_mode as :verify_peer:\n%s", written)
+	}
+	rep, r := b.validate()
+	if !rep.Valid {
+		t.Errorf("a migrated verify_peer should validate: %s", r)
+	}
+	rep.profile(t, "default").wantCheck(t, checkSSLMode, true)
 }
 
 // testMigrationOrglessServerURL migrates the profile chef-zero's docs have

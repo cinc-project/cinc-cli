@@ -138,8 +138,11 @@ values are accepted:
 - `:verify_none`: skip verification. Handy against a lab server with a
   self-signed certificate, but don't ship it.
 
-Any other value is rejected by `cinc config validate`. The leading
-colon matches knife's Ruby-symbol spelling.
+The leading colon matches knife's Ruby-symbol spelling, and like knife,
+`cinc` also accepts the value without it (`verify_none`). When `cinc`
+writes the key it uses the colon form. `cinc config create` refuses any
+other value, and `cinc config validate` reports one already in the file.
+Such a value never turns verification off.
 
 ### `trusted_certs_dir`
 
@@ -376,7 +379,7 @@ that:
 - each profile has a usable endpoint (`cinc_server_url`,
   `chef_server_url`, or `supermarket_site`),
 - any server URL includes the `/organizations/<org>` segment,
-- `ssl_verify_mode`, when set, is `:verify_peer` or `:verify_none`,
+- `ssl_verify_mode`, when set, is `:verify_peer` or `:verify_none` (with or without the colon),
 - the trusted certificates directory, when set or found at a default
   location, exists and every `*.crt`/`*.pem` file in it holds a
   certificate (unparseable files are a warning, not a failure),

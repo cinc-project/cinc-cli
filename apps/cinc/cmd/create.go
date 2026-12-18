@@ -42,6 +42,9 @@ cinc config create`,
 			if err != nil {
 				return err
 			}
+			if _, err := config.ParseSSLVerifyMode(sslVerifyMode); err != nil {
+				return err
+			}
 			cfgPath, err := configPathForCommand(cmd)
 			if err != nil {
 				return err
@@ -111,6 +114,10 @@ cinc config create`,
 			if err != nil {
 				return err
 			}
+			// The prompt's answer too, before clearing the file below.
+			if _, err := config.ParseSSLVerifyMode(sslVerifyMode); err != nil {
+				return err
+			}
 			if replaceFile {
 				if err := clearCredentials(cfgPath); err != nil {
 					return err
@@ -159,7 +166,7 @@ cinc config create`,
 	cmd.Flags().StringVar(&supermarketSite, "supermarket-site", "", "Chef Supermarket URL for cookbook uploads")
 	cmd.Flags().StringVar(&clientName, "client-name", "", "client name used to sign API requests")
 	cmd.Flags().StringVar(&clientKey, "client-key", "", "path to the PEM private key for the client")
-	cmd.Flags().StringVar(&sslVerifyMode, "ssl-verify-mode", "", "optional SSL verify mode such as :verify_peer or :verify_none")
+	cmd.Flags().StringVar(&sslVerifyMode, "ssl-verify-mode", "", "optional SSL verify mode, :verify_peer or :verify_none (the leading colon is optional)")
 	return cmd
 }
 

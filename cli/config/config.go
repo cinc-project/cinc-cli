@@ -509,6 +509,10 @@ func NewProfile(serverURL, clientName, clientKey, sslVerifyMode, supermarketSite
 			supermarketSite = serverURL
 		}
 	}
+	sslVerifyMode, err := ParseSSLVerifyMode(sslVerifyMode)
+	if err != nil {
+		return Profile{}, err
+	}
 	p := Profile{
 		ServerURL:       server,
 		Org:             org,
@@ -650,8 +654,38 @@ func validateProfile(name string, p Profile) []ValidationIssue {
 			add("supermarket_site", err.Error())
 		}
 	}
-	if p.SSLVerifyMode != "" && p.SSLVerifyMode != ":verify_peer" && p.SSLVerifyMode != ":verify_none" {
-		add("ssl_verify_mode", "ssl_verify_mode must be :verify_peer or :verify_none")
+	if _, err := ParseSSLVerifyMode(p.SSLVerifyMode); err != nil {
+		add("ssl_verify_mode", err.Error())
 	}
 	return issues
+}
+
+// The ssl_verify_mode values, in the Ruby-symbol spelling knife writes.
+const (
+	SSLVerifyPeer = ":verify_peer"
+	SSLVerifyNone = ":verify_none"
+)
+
+// ParseSSLVerifyMode returns the canonical form of an ssl_verify_mode
+// value, or an error for one that isn't a mode. chef-config strips an
+// optional leading colon before turning the value into a symbol, so
+// "verify_none" and ":verify_none" are the same setting; the canonical form
+// keeps the colon. An empty value means "not set" and is returned as is.
+func ParseSSLVerifyMode(mode string) (string, error) {
+	switch mode {
+	case "":
+		return "", nil
+	case SSLVerifyPeer, "verify_peer":
+		return SSLVerifyPeer, nil
+	case SSLVerifyNone, "verify_none":
+		return SSLVerifyNone, nil
+	}
+	return "", fmt.Errorf("ssl_verify_mode %q isn't a mode we know. Use :verify_peer to check the server's certificate (the default), or :verify_none to skip the check, which is insecure", mode)
+}
+
+// SkipsTLSVerify reports whether the profile turns off TLS certificate
+// verification, in either spelling of :verify_none.
+func (p Profile) SkipsTLSVerify() bool {
+	mode, err := ParseSSLVerifyMode(p.SSLVerifyMode)
+	return err == nil && mode == SSLVerifyNone
 }

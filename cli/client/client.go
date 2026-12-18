@@ -52,7 +52,7 @@ func New(p config.Profile) (*cinc.Client, error) {
 	if trusted != nil && len(trusted.Loaded) > 0 {
 		cincOpts = append(cincOpts, cinc.WithRootCAs(trusted.Pool))
 	}
-	if p.SSLVerifyMode == ":verify_none" {
+	if p.SkipsTLSVerify() {
 		cincOpts = append(cincOpts, cinc.WithSkipTLSVerify(true))
 		fmt.Fprintf(tlsWarnWriter,
 			"Warning: TLS certificate verification is disabled (ssl_verify_mode = :verify_none); the connection to %s is not authenticated and is vulnerable to interception.\n",
