@@ -499,9 +499,17 @@ func addNodeSSHFlags(cmd *cobra.Command, flags *nodeSSHFlags) {
 	cmd.Flags().BoolVar(&flags.noVerifyHost, "no-host-key-verify", false, "disable SSH host key verification")
 }
 
+// promptNodeSSH asks for whatever node ssh still lacks, then explains
+// anything still missing. It asks only on a terminal: in a script, stdin
+// belongs to the caller (often a `while read host` loop), and an answer read
+// from it would be a line meant for something else. Prompts go to stderr so
+// stdout stays the command's output.
 func promptNodeSSH(cmd *cobra.Command, query, sshCommand *string, flags *nodeSSHFlags) error {
+	if !stdinIsTTY() {
+		return nodeSSHMissingError(*query, *sshCommand, flags.user)
+	}
 	reader := bufio.NewReader(cmd.InOrStdin())
-	out := cmd.OutOrStdout()
+	out := cmd.ErrOrStderr()
 	var err error
 	if *query == "" {
 		*query, err = components.PromptWithDefault(reader, out, "Search query or host list", *query)
@@ -524,9 +532,19 @@ func promptNodeSSH(cmd *cobra.Command, query, sshCommand *string, flags *nodeSSH
 	return nodeSSHMissingError(*query, *sshCommand, flags.user)
 }
 
+// promptNodeBootstrap asks for whatever node bootstrap still lacks, then
+// explains anything still missing. Like promptNodeSSH it asks only on a
+// terminal, on stderr. Without one the node is named after the host, as
+// --node-name documents, rather than after a line read from stdin.
 func promptNodeBootstrap(cmd *cobra.Command, target *string, flags *nodeBootstrapFlags) error {
+	if !stdinIsTTY() {
+		if flags.nodeName == "" {
+			flags.nodeName = *target
+		}
+		return nodeBootstrapMissingError(*target, flags.user, flags.nodeName)
+	}
 	reader := bufio.NewReader(cmd.InOrStdin())
-	out := cmd.OutOrStdout()
+	out := cmd.ErrOrStderr()
 	var err error
 	if *target == "" {
 		*target, err = components.PromptWithDefault(reader, out, "Target host", *target)
