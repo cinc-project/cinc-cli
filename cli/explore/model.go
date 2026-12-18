@@ -587,6 +587,10 @@ func (m model) handleMutationDone(msg mutationDoneMsg) (tea.Model, tea.Cmd) {
 		m.screen = screenList
 		return m, nil
 	}
+	// The cached summaries hold objects as they were before this change.
+	// Drop them so the detail view and the next edit fetch fresh, instead
+	// of starting from the old JSON and reverting the change on save.
+	m.summaryCache = map[string]summaryView{}
 	if msg.secret != "" {
 		m.resultTitle = msg.verb + " " + msg.name
 		m.resultBody = "One-time private key — copy it now, it will not be shown again:\n\n" + msg.secret
