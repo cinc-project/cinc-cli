@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"iter"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -16,7 +18,9 @@ import (
 	cinc "github.com/cinc-project/cinc-api"
 	"github.com/spf13/cobra"
 
+	"github.com/cinc-project/cinc-cli/cli/client"
 	"github.com/cinc-project/cinc-cli/cli/components"
+	"github.com/cinc-project/cinc-cli/cli/config"
 	"github.com/cinc-project/cinc-cli/cli/printer"
 	"github.com/cinc-project/cinc-cli/cli/progname"
 	"github.com/cinc-project/cinc-cli/cli/remote"
@@ -301,6 +305,10 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --pol
 			if err := profile.Validate(); err != nil {
 				return err
 			}
+			trustedCerts, err := bootstrapTrustedCerts(profile)
+			if err != nil {
+				return err
+			}
 			bootstrapOpts := remote.BootstrapOptions{
 				NodeName:         flags.nodeName,
 				ServerURL:        cinc.FormatServerURL(profile.ServerURL, profile.Org),
@@ -311,6 +319,8 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --pol
 				Sudo:             flags.sudo,
 				BootstrapURL:     flags.bootstrapURL,
 				BootstrapVersion: flags.bootstrapVersion,
+				TrustedCerts:     trustedCerts,
+				SSLVerifyMode:    profile.SSLVerifyMode,
 			}
 			// Everything that can be checked is checked before the client
 			// is created: a failure after that leaves a client on the server
@@ -373,6 +383,27 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --pol
 	cmd.Flags().StringVar(&flags.bootstrapURL, "bootstrap-url", remote.DefaultBootstrapURL, "Cinc install script URL")
 	cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "print the bootstrap script without creating a client or connecting")
 	return cmd
+}
+
+// bootstrapTrustedCerts reads the certificates the CLI trusts for this
+// profile's server, the ones it loaded from the trusted_certs_dir, for
+// bootstrap to install on the node. Otherwise a node registered with a
+// server behind a private CA would fail TLS on its first cinc-client run.
+func bootstrapTrustedCerts(profile config.Profile) ([]remote.TrustedCert, error) {
+	trusted, err := client.TrustedCertsFor(profile)
+	if err != nil || trusted == nil {
+		return nil, err
+	}
+	certs := make([]remote.TrustedCert, 0, len(trusted.Loaded))
+	for _, name := range trusted.Loaded {
+		path := filepath.Join(trusted.Dir, name)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("we couldn't read the trusted certificate %s to copy it to the node: %v. Check the file's permissions; bootstrap hasn't done anything yet.", path, err)
+		}
+		certs = append(certs, remote.TrustedCert{Name: name, PEM: strings.TrimRight(string(data), "\n")})
+	}
+	return certs, nil
 }
 
 // newNodeListCmd builds the `cinc node list` command.
