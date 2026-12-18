@@ -94,11 +94,11 @@ func TestExportAssemblesChefCompatibleTree(t *testing.T) {
 		t.Fatalf("Export: %v", err)
 	}
 
-	// Cookbook copied under cookbooks/<name>-<dotted_decimal_identifier>/.
-	if _, err := os.Stat(filepath.Join(dest, "cookbooks", "mycb-1.2.3", "metadata.rb")); err != nil {
+	// Cookbook copied under cookbook_artifacts/<name>-<identifier>/.
+	if _, err := os.Stat(filepath.Join(dest, "cookbook_artifacts", "mycb-abc123", "metadata.rb")); err != nil {
 		t.Errorf("cookbook metadata not exported: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dest, "cookbooks", "mycb-1.2.3", "recipes", "default.rb")); err != nil {
+	if _, err := os.Stat(filepath.Join(dest, "cookbook_artifacts", "mycb-abc123", "recipes", "default.rb")); err != nil {
 		t.Errorf("cookbook recipe not exported: %v", err)
 	}
 	// Lock written in both places.
@@ -107,6 +107,10 @@ func TestExportAssemblesChefCompatibleTree(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dest, "Policyfile.lock.json")); err != nil {
 		t.Errorf("Policyfile.lock.json missing: %v", err)
+	}
+	group, err := os.ReadFile(filepath.Join(dest, "policy_groups", "local.json"))
+	if err != nil || string(group) != `{"policies":{"web":{"revision_id":"rev1"}}}` {
+		t.Errorf("local policy group = %q (err %v)", group, err)
 	}
 	// Generated client config selects the policy.
 	clientRB, err := os.ReadFile(filepath.Join(dest, "client.rb"))
@@ -167,8 +171,8 @@ func TestExportUsesIdentifierWhenNoDottedDecimal(t *testing.T) {
 		t.Fatalf("Export: %v", err)
 	}
 	// Falls back to the plain identifier for the directory name.
-	if _, err := os.Stat(filepath.Join(dest, "cookbooks", "cb-deadbeef")); err != nil {
-		t.Errorf("expected cookbooks/cb-deadbeef: %v", err)
+	if _, err := os.Stat(filepath.Join(dest, "cookbook_artifacts", "cb-deadbeef")); err != nil {
+		t.Errorf("expected cookbook_artifacts/cb-deadbeef: %v", err)
 	}
 }
 
@@ -221,7 +225,7 @@ func TestExportCopiesTheFilesAnUploadSends(t *testing.T) {
 		t.Fatalf("Export: %v", err)
 	}
 
-	exported := filepath.Join(dest, "cookbooks", "mycb-abc")
+	exported := filepath.Join(dest, "cookbook_artifacts", "mycb-abc")
 	var got []string
 	err := filepath.WalkDir(exported, func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {

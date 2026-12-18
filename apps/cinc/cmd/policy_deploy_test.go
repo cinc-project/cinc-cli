@@ -356,8 +356,8 @@ func TestPolicyExportCommandEndToEnd(t *testing.T) {
 	if err := root.Execute(); err != nil {
 		t.Fatalf("cinc policy export: %v", err)
 	}
-	_, dotted := cookbookIdentifiers(t, filepath.Join(filepath.Dir(lockPath), "cookbooks", "base"))
-	if _, err := os.Stat(filepath.Join(destDir, "cookbooks", "base-"+dotted, "metadata.rb")); err != nil {
+	identifier, _ := cookbookIdentifiers(t, filepath.Join(filepath.Dir(lockPath), "cookbooks", "base"))
+	if _, err := os.Stat(filepath.Join(destDir, "cookbook_artifacts", "base-"+identifier, "metadata.rb")); err != nil {
 		t.Errorf("exported cookbook missing: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(destDir, "Policyfile.lock.json")); err != nil {

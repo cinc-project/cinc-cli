@@ -238,14 +238,14 @@ func testPolicyChefServerSource(t *testing.T, tgt Target, c *cli) {
 	// Export reads the same cookbook, from the cache push filled.
 	bundle := filepath.Join(t.TempDir(), "bundle")
 	c.run("policy", "export", lockPath, bundle)
-	recipe := filepath.Join(bundle, "cookbooks", cb+"-"+dottedDecimal(lock.cookbooks[0].identifier), "recipes", "default.rb")
+	recipe := filepath.Join(bundle, "cookbook_artifacts", cb+"-"+lock.cookbooks[0].identifier, "recipes", "default.rb")
 	wantEqual(t, "exported recipe", readFile(t, recipe), written.recipe)
 
 	// And a fresh HOME, with an empty cache, downloads it again.
 	fresh := newCLI(t, tgt)
 	bundle2 := filepath.Join(t.TempDir(), "bundle")
 	fresh.run("policy", "export", lockPath, bundle2)
-	recipe2 := filepath.Join(bundle2, "cookbooks", cb+"-"+dottedDecimal(lock.cookbooks[0].identifier), "recipes", "default.rb")
+	recipe2 := filepath.Join(bundle2, "cookbook_artifacts", cb+"-"+lock.cookbooks[0].identifier, "recipes", "default.rb")
 	wantEqual(t, "exported recipe from a cold cache", readFile(t, recipe2), written.recipe)
 }
 
@@ -463,10 +463,19 @@ func testPolicyExport(t *testing.T, _ Target, c *cli) {
 	if _, err := os.Stat(res.Archive); err != nil {
 		t.Errorf("export archive: %v", err)
 	}
-	cbDir := filepath.Join(bundle, "cookbooks", cb+"-"+dottedDecimal(lock.cookbooks[0].identifier))
+	cbDir := filepath.Join(bundle, "cookbook_artifacts", cb+"-"+lock.cookbooks[0].identifier)
 	wantEqual(t, "exported recipe", readFile(t, filepath.Join(cbDir, "recipes", "default.rb")), written.recipe)
 	wantEqual(t, "exported lock", readFile(t, filepath.Join(bundle, "Policyfile.lock.json")), readFile(t, lockPath))
 	wantEqual(t, "exported policy document", readFile(t, filepath.Join(bundle, "policies", policy+"-"+lock.revision+".json")), readFile(t, lockPath))
+	var group struct {
+		Policies map[string]struct {
+			RevisionID string `json:"revision_id"`
+		} `json:"policies"`
+	}
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(bundle, "policy_groups", "local.json"))), &group); err != nil {
+		t.Fatalf("exported policy group: %v", err)
+	}
+	wantEqual(t, "exported policy group revision", group.Policies[policy].RevisionID, lock.revision)
 	if rb := readFile(t, filepath.Join(bundle, "client.rb")); !strings.Contains(rb, fmt.Sprintf("policy_name %q", policy)) && !strings.Contains(rb, "policy_name '"+policy+"'") {
 		t.Errorf("client.rb does not select policy %s:\n%s", policy, rb)
 	}

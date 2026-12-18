@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -25,13 +26,13 @@ type ExportResult struct {
 
 // Export assembles a standalone, Chef-compatible bundle for an air-gapped
 // `cinc-client -z` run: every pinned cookbook under
-// cookbooks/<name>-<dotted_decimal_identifier>/, the lock under both
-// policies/<name>-<revision>.json and Policyfile.lock.json, and a generated
-// client.rb selecting the policy in local mode. With archive, the directory is
+// cookbook_artifacts/<name>-<identifier>/, the lock under both
+// policies/<name>-<revision>.json and Policyfile.lock.json, and
+// policy_groups/local.json routing to the revision, plus a client.rb selecting it. With archive, the directory is
 // also written as <dir>.tar.gz. Cookbooks are sourced through the fetcher
 // (cache or fresh fetch).
 func Export(ctx context.Context, fetcher *Fetcher, lock *cinc.PolicyRevision, lockJSON []byte, destDir string, archive bool) (ExportResult, error) {
-	if err := os.MkdirAll(filepath.Join(destDir, "cookbooks"), tarball.DirMode); err != nil {
+	if err := os.MkdirAll(filepath.Join(destDir, "cookbook_artifacts"), tarball.DirMode); err != nil {
 		return ExportResult{}, err
 	}
 	if err := os.MkdirAll(filepath.Join(destDir, "policies"), tarball.DirMode); err != nil {
@@ -44,13 +45,13 @@ func Export(ctx context.Context, fetcher *Fetcher, lock *cinc.PolicyRevision, lo
 		if err != nil {
 			return ExportResult{}, err
 		}
-		ddi := cl.DottedIdentifier()
-		// name and ddi come from the (untrusted) lock; keep them from escaping
+		identifier := cl.Identifier
+		// name and identifier come from the (untrusted) lock; keep them from escaping
 		// the export directory.
-		dst, err := safeJoin(destDir, "cookbooks", name+"-"+ddi)
+		dst, err := safeJoin(destDir, "cookbook_artifacts", name+"-"+identifier)
 		if err != nil {
 			return ExportResult{}, fmt.Errorf("the lock names cookbook %q with identifier %q, which we won't use as a directory name: %w. "+
-				"The lock is damaged or hand-edited; regenerate it from its Policyfile", name, ddi, err)
+				"The lock is damaged or hand-edited; regenerate it from its Policyfile", name, identifier, err)
 		}
 		if err := copyCookbook(src, dst, cl.Version); err != nil {
 			return ExportResult{}, fmt.Errorf("we couldn't copy cookbook %q into the bundle at %s: %w", name, dst, err)
@@ -67,6 +68,19 @@ func Export(ctx context.Context, fetcher *Fetcher, lock *cinc.PolicyRevision, lo
 			"Give the policy a plain name in its Policyfile (letters, numbers, dashes and underscores) and regenerate the lock", lock.Name, revision, err)
 	}
 	if err := os.WriteFile(policyFile, lockJSON, tarball.FileMode); err != nil {
+		return ExportResult{}, err
+	}
+	groupDir := filepath.Join(destDir, "policy_groups")
+	if err := os.MkdirAll(groupDir, tarball.DirMode); err != nil {
+		return ExportResult{}, err
+	}
+	groupJSON, err := json.Marshal(map[string]any{
+		"policies": map[string]map[string]string{lock.Name: {"revision_id": revision}},
+	})
+	if err != nil {
+		return ExportResult{}, err
+	}
+	if err := os.WriteFile(filepath.Join(groupDir, "local.json"), groupJSON, tarball.FileMode); err != nil {
 		return ExportResult{}, err
 	}
 	if err := os.WriteFile(filepath.Join(destDir, "Policyfile.lock.json"), lockJSON, tarball.FileMode); err != nil {
