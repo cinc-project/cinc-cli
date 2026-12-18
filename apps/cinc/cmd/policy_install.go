@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -21,7 +22,9 @@ func newPolicyInstallCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "install [Policyfile.rb]",
 		Short: "Resolve a Policyfile.rb and write a push-ready lock",
-		Long: "Resolve a Policyfile.rb into a push-ready Policyfile.lock.json.\n\n" +
+		Long: "Resolve a Policyfile.rb into a push-ready lock. The lock is written\n" +
+			"beside the Policyfile and named after it, as chef does: Policyfile.rb\n" +
+			"gets Policyfile.lock.json, and web.rb gets web.lock.json.\n\n" +
 			"cinc runs your Policyfile through an embedded CRuby engine (CRuby\n" +
 			"compiled to WebAssembly, run with no system Ruby and no CGo), so any\n" +
 			"valid Ruby works: loops, conditionals, helper methods, ENV, string\n" +
@@ -31,13 +34,16 @@ func newPolicyInstallCmd() *cobra.Command {
 			"cinc then resolves your cookbooks: it reads each cookbook's metadata,\n" +
 			"solves versions against every `depends` and the constraints in your\n" +
 			"Policyfile, and computes the same content identifiers chef does. The\n" +
-			"resulting Policyfile.lock.json is byte-for-byte compatible with what\n" +
+			"resulting lock is byte-for-byte compatible with what\n" +
 			"`chef install` writes, so you can `cinc policy push` it straight to a\n" +
 			"Cinc/Chef Infra Server.\n\n" +
 			"Today path: cookbooks are the fully supported source. git:,\n" +
 			"Supermarket, and chef server sources aren't resolved yet.",
 		Example: `Resolve ./Policyfile.rb and write ./Policyfile.lock.json.
 cinc policy install
+
+Resolve policyfiles/web.rb and write policyfiles/web.lock.json.
+cinc policy install policyfiles/web.rb
 
 Resolve a specific Policyfile and print a summary as JSON.
 cinc policy install path/to/Policyfile.rb --format json`,
@@ -71,14 +77,13 @@ cinc policy install path/to/Policyfile.rb --format json`,
 				return fmt.Errorf("we couldn't evaluate %s:\n%w", pfPath, err)
 			}
 
-			result, err := resolver.Resolve(cmd.Context(), eng, eval, raw, filepath.Dir(pfPath))
-			if err != nil {
-				return fmt.Errorf("we couldn't resolve %s:\n%w", pfPath, err)
-			}
-
 			lockPath := outFile
 			if lockPath == "" {
-				lockPath = filepath.Join(filepath.Dir(pfPath), "Policyfile.lock.json")
+				lockPath = lockPathFor(pfPath)
+			}
+			result, err := resolver.Resolve(cmd.Context(), eng, eval, raw, filepath.Dir(pfPath), filepath.Dir(lockPath))
+			if err != nil {
+				return fmt.Errorf("we couldn't resolve %s:\n%w", pfPath, err)
 			}
 			if err := os.WriteFile(lockPath, result.LockJSON, 0o644); err != nil {
 				return fmt.Errorf("we resolved %s, but couldn't write the lock to %s (%w). Check that the directory exists and you can write to it, or pass --output to write the lock somewhere else", pfPath, lockPath, err)
@@ -91,8 +96,15 @@ cinc policy install path/to/Policyfile.rb --format json`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&outFile, "output", "", "write the lock to this path instead of ./Policyfile.lock.json")
+	cmd.Flags().StringVar(&outFile, "output", "", "write the lock to this path instead of the Policyfile's name with .lock.json (Policyfile.lock.json for Policyfile.rb)")
 	return cmd
+}
+
+// lockPathFor is the lock chef writes for a Policyfile: beside it, named
+// after it (web.rb locks to web.lock.json, Policyfile.rb to
+// Policyfile.lock.json).
+func lockPathFor(policyfilePath string) string {
+	return strings.TrimSuffix(policyfilePath, ".rb") + ".lock.json"
 }
 
 // installSummary is the JSON shape printed for `--format json`: the resolved
@@ -134,7 +146,12 @@ func renderInstall(cmd *cobra.Command, pfPath, lockPath, name string, result *re
 	}
 
 	fmt.Fprintf(out, "  revision id: %s\n", result.RevisionID)
-	fmt.Fprintf(out, "\nWrote %s.\nReady to deploy with `cinc policy push <group>`.\n", lockPath)
+	push := "cinc policy push <group>"
+	if filepath.Clean(lockPath) != defaultLockFile {
+		// push looks for ./Policyfile.lock.json unless it's told otherwise.
+		push += " " + lockPath
+	}
+	fmt.Fprintf(out, "\nWrote %s.\nReady to deploy with `%s`.\n", lockPath, push)
 }
 
 // shortID abbreviates a content identifier for the human summary.

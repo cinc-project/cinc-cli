@@ -57,8 +57,11 @@ type CookbookSummary struct {
 // Resolve turns an evaluated Policyfile into a push-ready lock. rawEval is the
 // engine's canonical JSON output for eval, used to preserve chef's exact
 // attribute key ordering. policyfileDir is the directory the Policyfile lives
-// in, used to resolve relative path: sources.
-func Resolve(ctx context.Context, eng *rubyeval.Engine, eval *rubyeval.EvaluatedPolicy, rawEval []byte, policyfileDir string) (*Result, error) {
+// in, used to resolve relative path: sources. lockDir is the directory the
+// lock will be written to: the lock records each path: source relative to it,
+// since that is where push and export resolve them from. chef always writes
+// the lock next to the Policyfile, where the two are the same.
+func Resolve(ctx context.Context, eng *rubyeval.Engine, eval *rubyeval.EvaluatedPolicy, rawEval []byte, policyfileDir, lockDir string) (*Result, error) {
 	if eng == nil {
 		eng = rubyeval.NewEngine()
 	}
@@ -75,7 +78,7 @@ func Resolve(ctx context.Context, eng *rubyeval.Engine, eval *rubyeval.Evaluated
 		if !ok {
 			return nil, unsupportedSourceErr(name, spec.SourceOptions)
 		}
-		info, err := loadPathCookbook(ctx, eng, policyfileDir, name, path)
+		info, err := loadPathCookbook(ctx, eng, policyfileDir, lockDir, name, path)
 		if err != nil {
 			return nil, err
 		}

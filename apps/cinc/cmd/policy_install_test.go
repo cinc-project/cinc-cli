@@ -261,3 +261,64 @@ func keysOf(m map[string]any) []string {
 	}
 	return out
 }
+
+// TestPolicyInstallNamesTheLockAfterThePolicyfile checks the lock's name the
+// way chef derives it: policyfiles/web.rb locks to policyfiles/web.lock.json,
+// so installing a second Policyfile in the same directory doesn't overwrite
+// the first one's lock.
+func TestPolicyInstallNamesTheLockAfterThePolicyfile(t *testing.T) {
+	requireRubyEngine(t)
+	dir := t.TempDir()
+	writeCookbook(t, dir, "web", "1.0.0")
+	writeCookbook(t, dir, "db", "1.0.0")
+	for _, name := range []string{"web", "db"} {
+		pf := filepath.Join(dir, name+".rb")
+		body := "name '" + name + "'\nrun_list '" + name + "'\ncookbook '" + name + "', path: 'cookbooks/" + name + "'\n"
+		if err := os.WriteFile(pf, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, _, err := runRoot(t, "policy", "install", pf)
+		if err != nil {
+			t.Fatalf("policy install %s: %v", pf, err)
+		}
+		if want := filepath.Join(dir, name+".lock.json"); !strings.Contains(out, "Wrote "+want) {
+			t.Errorf("policy install %s output doesn't name %s:\n%s", pf, want, out)
+		}
+	}
+	for _, name := range []string{"web", "db"} {
+		if got := readLock(t, filepath.Join(dir, name+".lock.json"))["name"]; got != name {
+			t.Errorf("%s.lock.json is for policy %v, want %s", name, got, name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "Policyfile.lock.json")); err == nil {
+		t.Error("policy install wrote Policyfile.lock.json for web.rb and db.rb")
+	}
+}
+
+// TestPolicyInstallOutputElsewhereKeepsPathSourcesWorking writes the lock
+// into another directory. push and export resolve a lock's path: sources
+// relative to the lock, so the lock must record them relative to where it is
+// written, not to the Policyfile.
+func TestPolicyInstallOutputElsewhereKeepsPathSourcesWorking(t *testing.T) {
+	requireRubyEngine(t)
+	dir, path := writePolicyfile(t, "name 'o'\nrun_list 'o'\ncookbook 'o', path: 'cookbooks/o'\n")
+	writeCookbook(t, dir, "o", "1.0.0")
+	outDir := filepath.Join(t.TempDir(), "locks")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(outDir, "o.lock.json")
+	if _, _, err := runRoot(t, "policy", "install", path, "--output", lockPath); err != nil {
+		t.Fatalf("policy install --output: %v", err)
+	}
+	cbs, _ := readLock(t, lockPath)["cookbook_locks"].(map[string]any)
+	entry, _ := cbs["o"].(map[string]any)
+	src, _ := entry["source"].(string)
+	if got := filepath.Join(outDir, filepath.FromSlash(src)); got != filepath.Join(dir, "cookbooks", "o") {
+		t.Errorf("lock source %q resolves to %s from the lock's directory, want %s", src, got, filepath.Join(dir, "cookbooks", "o"))
+	}
+	opts, _ := entry["source_options"].(map[string]any)
+	if opts["path"] != src {
+		t.Errorf("source_options.path = %v, want %q", opts["path"], src)
+	}
+}
