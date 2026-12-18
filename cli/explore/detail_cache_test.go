@@ -125,3 +125,44 @@ func TestDetailFetchesWhenNotCached(t *testing.T) {
 		t.Errorf("detail content missing the node JSON:\n%s", m.detail.View())
 	}
 }
+
+// After an edit lands, the cached summary JSON is the pre-edit object. The
+// detail view and the next edit must not start from it, or a second edit
+// silently reverts the first.
+func TestMutationDropsCachedSummary(t *testing.T) {
+	var env atomic.Value
+	env.Store("production")
+	mux := http.NewServeMux()
+	jsonHandler(mux, "/organizations/acme/nodes", `{"web01":"u"}`)
+	mux.HandleFunc("/organizations/acme/nodes/web01", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"name":"web01","chef_environment":"` + env.Load().(string) + `"}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	m, tick := openNodes(t, srv)
+	m, fetch := step(t, m, drain(tick))
+	m, _ = step(t, m, drain(fetch))
+	if !strings.Contains(m.summaryCache["web01"].JSON, "production") {
+		t.Fatalf("precondition: expected the production node cached, got %q", m.summaryCache["web01"].JSON)
+	}
+
+	// The user's edit lands on the server.
+	env.Store("staging")
+	m, _ = step(t, m, mutationDoneMsg{verb: "Updated", name: "web01"})
+
+	next, cmd := m.openSelected()
+	m = next.(model)
+	m, _ = step(t, m, drain(cmd))
+	if view := m.detail.View(); !strings.Contains(view, "staging") || strings.Contains(view, "production") {
+		t.Errorf("detail after an edit shows the pre-edit node:\n%s", view)
+	}
+
+	next, cmd = m.startEdit("web01")
+	m = next.(model)
+	m, _ = step(t, m, drain(cmd))
+	if got := m.editor.View(); !strings.Contains(got, "staging") {
+		t.Errorf("second edit seeded from the pre-edit node: %s", got)
+	}
+}
