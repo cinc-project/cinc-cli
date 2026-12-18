@@ -11,6 +11,9 @@ By default matches render as an aligned table; -a projects specific
 attributes into columns, -i prints just the names, and --format json
 emits the full result.
 
+Like knife search and grep, it exits 1 when nothing matches, so you can
+use it in a shell condition. --format json still prints the empty result.
+
 ```
 cinc search <index> <query> [flags]
 ```

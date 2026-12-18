@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -242,29 +243,68 @@ func TestSearchStartWithoutRowsReturnsEveryRemainingMatch(t *testing.T) {
 	}
 }
 
-func TestSearchEmptyResults(t *testing.T) {
+// runSearchCmdSplit is runSearchCmd with stdout and stderr kept apart.
+func runSearchCmdSplit(t *testing.T, serverURL string, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	cfgPath := filepath.Join(t.TempDir(), "credentials")
+	cfg := fmt.Sprintf(`[default]
+cinc_server_url = "%s/organizations/acme"
+client_name     = "tim"
+client_key      = %q
+`, serverURL, writeTestKey(t))
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := newRootCmd()
+	var out, errOut bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&errOut)
+	root.SetArgs(append([]string{"search"}, append(args, "--config", cfgPath)...))
+	err = executeRoot(root)
+	return out.String(), errOut.String(), err
+}
+
+// No match exits non-zero, like knife search and grep, so a script can test
+// `if cinc search ...`. The human message goes to stderr, with no second
+// generic "Error:" line, and stdout stays empty.
+func TestSearchNoMatchExitsNonZero(t *testing.T) {
 	srv := searchServer(t, "node", 0, []any{}, nil)
 
-	out, err := runSearchCmd(t, srv.URL, "node", "name:nope")
-	if err != nil {
-		t.Fatalf("cinc search (empty): %v\n%s", err, out)
-	}
-	if !strings.Contains(out, "No nodes matched") {
-		t.Errorf("empty search output = %q, want a no-match message", out)
+	for _, extra := range [][]string{nil, {"-i"}} {
+		args := append([]string{"node", "name:nope"}, extra...)
+		stdout, stderr, err := runSearchCmdSplit(t, srv.URL, args...)
+		if err == nil {
+			t.Fatalf("cinc search %v with no match succeeded; want a non-zero exit", extra)
+		}
+		if !errors.Is(err, errAlreadyReported) {
+			t.Errorf("cinc search %v: err = %v, want errAlreadyReported", extra, err)
+		}
+		if stdout != "" {
+			t.Errorf("cinc search %v: stdout = %q, want nothing", extra, stdout)
+		}
+		if strings.Contains(stderr, "Error:") {
+			t.Errorf("cinc search %v: stderr has a generic error line: %q", extra, stderr)
+		}
+		if extra == nil && stderr != "No nodes matched.\n" {
+			t.Errorf("cinc search: stderr = %q, want the no-match message", stderr)
+		}
 	}
 }
 
-// TestSearchEmptyJSONRowsIsAnArray checks that --format json reports no
-// matches as "rows": [], never null, whether or not --rows pages the result,
-// so a script can iterate the rows without a null check.
+// TestSearchEmptyJSONRowsIsAnArray checks that --format json still prints
+// the empty result, "rows": [] and never null, whether or not --rows pages
+// the result, and exits non-zero.
 func TestSearchEmptyJSONRowsIsAnArray(t *testing.T) {
 	srv := searchServer(t, "node", 0, []any{}, nil)
 
 	for _, extra := range [][]string{nil, {"--rows", "5"}, {"--start", "2"}} {
 		args := append([]string{"node", "name:nope", "--format", "json"}, extra...)
-		out, err := runSearchCmd(t, srv.URL, args...)
-		if err != nil {
-			t.Fatalf("cinc search %v: %v\n%s", extra, err, out)
+		out, stderr, err := runSearchCmdSplit(t, srv.URL, args...)
+		if !errors.Is(err, errAlreadyReported) {
+			t.Fatalf("cinc search %v: err = %v, want a silent non-zero exit\n%s", extra, err, stderr)
+		}
+		if stderr != "" {
+			t.Errorf("cinc search %v: stderr = %q, want nothing", extra, stderr)
 		}
 		var got map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(out), &got); err != nil {
@@ -351,7 +391,7 @@ func TestSearchDataBagTableShowsItemKeys(t *testing.T) {
 // whatever the index keys its objects by.
 func TestSearchPartialProjectsNameAndID(t *testing.T) {
 	var gotPartial map[string][]string
-	srv := searchServer(t, "node", 0, []any{}, &gotPartial)
+	srv := searchServer(t, "node", 1, []any{map[string]any{"name": "web01"}}, &gotPartial)
 
 	if out, err := runSearchCmd(t, srv.URL, "node", "*:*", "-a", "kernel.release"); err != nil {
 		t.Fatalf("cinc search -a: %v\n%s", err, out)
