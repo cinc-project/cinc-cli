@@ -126,7 +126,7 @@ func (f *Fetcher) EnsureCookbook(ctx context.Context, name string, lock cinc.Coo
 
 // fetchArtifactserver downloads a cookbook tarball from a Supermarket-style
 // artifactserver and extracts it into dest. The lock records the full download
-// URL; the cinc-supermarket client is pointed at its scheme://host base and
+// URL; the cinc-supermarket client is pointed at the Supermarket it names and
 // asked for the cookbook by name and version, reconstructing the same request.
 func (f *Fetcher) fetchArtifactserver(ctx context.Context, name, artifactURL, version, dest string) error {
 	if version == "" {
@@ -331,12 +331,19 @@ func hasCookbookMetadata(dir string) bool {
 	return false
 }
 
+// baseURL is the Supermarket an artifactserver download URL points into:
+// everything before its /api/v1/cookbooks/... part, so a Supermarket served
+// under a path (https://host/supermarket) keeps that path.
 func baseURL(raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return "", fmt.Errorf("the lock's artifactserver URL %q isn't a full URL with a scheme and host (like https://supermarket.example.com/...)", raw)
 	}
-	return u.Scheme + "://" + u.Host, nil
+	prefix := ""
+	if i := strings.LastIndex(u.EscapedPath(), "/api/v1/cookbooks/"); i >= 0 {
+		prefix = u.EscapedPath()[:i]
+	}
+	return u.Scheme + "://" + u.Host + prefix, nil
 }
 
 func isDir(p string) bool {

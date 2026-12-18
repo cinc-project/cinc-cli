@@ -133,6 +133,39 @@ func TestEnsureCookbookArtifactserverFetchesAndCaches(t *testing.T) {
 	}
 }
 
+// TestEnsureCookbookArtifactserverKeepsTheURLPath fetches from a
+// Supermarket served under a path (https://host/supermarket). The lock's
+// download URL carries that prefix, and the request has to keep it.
+func TestEnsureCookbookArtifactserverKeepsTheURLPath(t *testing.T) {
+	tarball := gzTarball(t, "nginx", map[string]string{
+		"metadata.rb":        "name 'nginx'\nversion '1.2.3'\n",
+		"recipes/default.rb": "package 'nginx'\n",
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/supermarket/api/v1/cookbooks/nginx/versions/1_2_3/download" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/gzip")
+		_, _ = w.Write(tarball)
+	}))
+	t.Cleanup(srv.Close)
+
+	f := &Fetcher{CacheRoot: filepath.Join(t.TempDir(), "cache"), LockDir: t.TempDir()}
+	lock := cinc.CookbookLock{
+		Version:       "1.2.3",
+		CacheKey:      "nginx-1.2.3-supermarket",
+		SourceOptions: map[string]any{"artifactserver": srv.URL + "/supermarket/api/v1/cookbooks/nginx/versions/1.2.3/download", "version": "1.2.3"},
+	}
+	dir, err := f.EnsureCookbook(context.Background(), "nginx", lock)
+	if err != nil {
+		t.Fatalf("EnsureCookbook: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "recipes", "default.rb")); err != nil {
+		t.Errorf("recipe not extracted: %v", err)
+	}
+}
+
 func TestEnsureCookbookArtifactserverNeedsCacheKey(t *testing.T) {
 	f := &Fetcher{CacheRoot: t.TempDir(), LockDir: t.TempDir()}
 	_, err := f.EnsureCookbook(context.Background(), "nginx", cinc.CookbookLock{
