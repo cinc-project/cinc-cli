@@ -268,6 +268,17 @@ That usually means one of these:
 
 func (e responseExplainer) forbidden() string {
 	msg := e.serverMessage()
+	if e.s.kind == "member" && e.s.name != "" && strings.Contains(msg, "admins group") {
+		// erchef and cinc-server-ng won't drop a member of the admins
+		// group from the org. It's an order of steps, not a permission.
+		return fmt.Sprintf(`%q is in the admins group of organization %q, so they can't be removed from the organization yet.
+
+%s
+
+Take them out of the admins group first with %s, then run %s again.`,
+			e.s.name, e.s.org, e.said(),
+			e.cmd("group member remove admins "+e.s.name), e.cmd("org member remove "+e.s.name))
+	}
 	if strings.Contains(msg, "not associated with organization") && e.s.org != "" {
 		return fmt.Sprintf(`%s isn't a member of organization %q%s.
 
@@ -311,6 +322,12 @@ The server knows who you are; it's the permissions that stop you. Each object ha
 func (e responseExplainer) notFound() string {
 	lower := strings.ToLower(e.serverMessage())
 	s := e.s
+	if s.kind == "organization" && s.name != "" {
+		// The org was named on the command line (org show, edit,
+		// delete), not taken from the profile's server URL.
+		return fmt.Sprintf("organization %q doesn't exist%s.\n\n%s\n\nCheck the spelling, or run %s to see the organizations you can use.",
+			s.name, e.on(), e.said(), e.cmd("org list"))
+	}
 	if s.org != "" && (strings.Contains(lower, "cannot find org") || strings.Contains(lower, "cannot find organization") ||
 		(strings.Contains(lower, "organization") && strings.Contains(lower, "does not exist"))) {
 		return fmt.Sprintf(`organization %q doesn't exist%s.
@@ -340,6 +357,13 @@ func (e responseExplainer) conflict() string {
 		s.name = e.er.Name
 	}
 	switch {
+	case s.kind == "invitation":
+		who := "that user"
+		if s.name != "" {
+			who = fmt.Sprintf("%q", s.name)
+		}
+		return fmt.Sprintf("%s is already invited to or a member of organization %q.\n\n%s\n\nRun %s to see pending invitations, or %s to see who's in it.",
+			who, s.org, e.said(), e.cmd("org invite list"), e.cmd("org member list"))
 	case strings.Contains(e.serverMessage(), "is frozen") && s.name != "":
 		return fmt.Sprintf("%s is frozen, so it can't be replaced.\n\n%s\n\nBump the version in the cookbook's metadata.rb and upload it again.",
 			s.phrase(), e.said())
@@ -468,6 +492,12 @@ func userSubject(rest []string) subject {
 }
 
 func orgSubject(rest []string) subject {
+	if rest[0] == "association_requests" {
+		if len(rest) == 2 {
+			return subject{kind: "invitation", plural: "invitations", name: rest[1], cmd: "org invite", list: "org invite list"}
+		}
+		return subject{}
+	}
 	if rest[0] == "users" {
 		if len(rest) == 2 {
 			return subject{kind: "member", plural: "members", name: rest[1], cmd: "org member", list: "org member list"}
