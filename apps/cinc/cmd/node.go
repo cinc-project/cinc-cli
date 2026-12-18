@@ -227,7 +227,7 @@ cinc node ssh 'web01 web02' uptime --ssh-user ubuntu --skip-search`,
 			if err := remote.CheckOptions(remoteOptions(flags)); err != nil {
 				return err
 			}
-			targets, err := nodeSSHTargets(cmd, query, flags)
+			targets, unreachable, err := nodeSSHTargets(cmd, query, flags)
 			if err != nil {
 				return err
 			}
@@ -239,7 +239,7 @@ cinc node ssh 'web01 web02' uptime --ssh-user ubuntu --skip-search`,
 			} else {
 				printRemoteResults(cmd, results)
 			}
-			return remoteFailureError(results, format == printer.FormatJSON)
+			return remoteFailureError(results, format == printer.FormatJSON, unreachable, flags.attribute)
 		},
 	}
 	addNodeSSHFlags(cmd, &flags)
@@ -605,39 +605,48 @@ func promptNodeBootstrap(cmd *cobra.Command, target *string, flags *nodeBootstra
 	return nodeBootstrapMissingError(*target, flags.user, flags.nodeName)
 }
 
-func nodeSSHTargets(cmd *cobra.Command, query string, flags nodeSSHFlags) ([]remote.Target, error) {
+// nodeSSHTargets resolves the hosts to connect to. With search, a matched
+// node that has no usable --attribute value (one that never converged has no
+// fqdn) is skipped with a warning on stderr rather than stopping the run, as
+// knife ssh does; it comes back in unreachable, by name, so the run can still
+// fail naming it. It is an error only when no matched node can be reached.
+func nodeSSHTargets(cmd *cobra.Command, query string, flags nodeSSHFlags) (targets []remote.Target, unreachable []string, err error) {
 	if flags.skipSearch {
 		hosts := strings.Fields(query)
 		targets := make([]remote.Target, 0, len(hosts))
 		for _, host := range hosts {
 			targets = append(targets, remote.Target{Host: host})
 		}
-		return targets, nil
+		return targets, nil, nil
 	}
 	c, err := resolveClient(cmd)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var targets []remote.Target
 	expanded := expandNodeSSHQuery(query)
-	matched := 0
+	var reasons []string
 	for node, err := range searchNodesPartial(cmd.Context(), c, expanded, flags.attribute) {
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		matched++
 		host, err := nodeSSHHost(node, flags.attribute)
 		if err != nil {
-			return nil, err
+			unreachable = append(unreachable, node.Name)
+			reasons = append(reasons, err.Error())
+			continue
 		}
-		if host != "" {
-			targets = append(targets, remote.Target{Host: host})
-		}
+		targets = append(targets, remote.Target{Host: host})
 	}
 	if len(targets) == 0 {
-		return nil, noHostsError(query, expanded, flags.attribute, matched)
+		if len(unreachable) > 0 {
+			return nil, nil, unreachableNodesError(query, flags.attribute, reasons)
+		}
+		return nil, nil, noHostsError(query, expanded)
 	}
-	return targets, nil
+	for _, reason := range reasons {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Skipping: %s.\n", remote.SanitizeLine(reason))
+	}
+	return targets, unreachable, nil
 }
 
 // searchNodesPartial searches the node index for just the node name and the
@@ -680,11 +689,14 @@ func nodeSSHHost(node *cinc.PartialNode, attr string) (string, error) {
 	}
 	value, ok := node.Value(attr)
 	if !ok || value == nil {
-		return "", fmt.Errorf("node %q has no %q attribute to connect to. Pick another with --attribute, or pass --attribute name to use the node name", node.Name, attr)
+		return "", fmt.Errorf("node %q has no %q attribute to connect to", node.Name, attr)
 	}
 	host, ok := node.Scalar(attr)
 	if !ok {
 		return "", fmt.Errorf("node %q's %q attribute isn't a single value we can connect to%s", node.Name, attr, nestedAttributeHint(attr, value))
+	}
+	if host == "" {
+		return "", fmt.Errorf("node %q's %q attribute is empty, so there's no host to connect to", node.Name, attr)
 	}
 	return host, nil
 }
@@ -812,13 +824,35 @@ func nodeBootstrapMissingError(target, user, nodeName string) error {
 	return errors.New(msg)
 }
 
-// noHostsError explains a node ssh search that found nothing to connect to.
-func noHostsError(query, expanded, attribute string, matched int) error {
+// pickAttributeHint is the next step for nodes without a usable --attribute.
+const pickAttributeHint = "Pick another attribute with --attribute, such as --attribute ipaddress, or use --attribute name to connect by node name."
+
+// unreachableNodesError explains a node ssh search whose every match lacks a
+// usable --attribute value, giving each node's reason.
+func unreachableNodesError(query, attribute string, reasons []string) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s matched %q, but none has a %s value we can connect to:", nodeCount(len(reasons)), remote.SanitizeLine(query), attribute)
+	for _, reason := range reasons[:min(len(reasons), 10)] {
+		fmt.Fprintf(&b, "\n  %s", reason)
+	}
+	if len(reasons) > 10 {
+		fmt.Fprintf(&b, "\n  and %d more", len(reasons)-10)
+	}
+	fmt.Fprintf(&b, "\n%s", pickAttributeHint)
+	return errors.New(remote.SanitizeText(b.String()))
+}
+
+func nodeCount(n int) string {
+	if n == 1 {
+		return "1 node"
+	}
+	return fmt.Sprintf("%d nodes", n)
+}
+
+// noHostsError explains a node ssh search that matched no nodes.
+func noHostsError(query, expanded string) error {
 	prog := progname.Get()
 	query, expanded = remote.SanitizeLine(query), remote.SanitizeLine(expanded)
-	if matched > 0 {
-		return fmt.Errorf("%d node(s) matched %q, but none has a value in its %s attribute to connect to. Pick another attribute with --attribute, such as --attribute ipaddress, or use --attribute name to connect by node name.", matched, query, attribute)
-	}
 	if query == expanded {
 		return fmt.Errorf(`no nodes matched %q, so there's nothing to connect to.
 
@@ -837,8 +871,10 @@ If %s is a host name rather than a search, add --skip-search to connect to it di
 // remoteFailureError summarizes a node ssh run. Each host's one-line error
 // is already printed beside its output; this explains each kind of problem
 // once, naming the hosts it hit, so a fleet failing the same way doesn't
-// repeat the same explanation hundreds of times.
-func remoteFailureError(results []remote.CommandResult, jsonOutput bool) error {
+// repeat the same explanation hundreds of times. unreachable names the
+// matched nodes skipped for having no usable attribute value; any of them
+// fails the run too.
+func remoteFailureError(results []remote.CommandResult, jsonOutput bool, unreachable []string, attribute string) error {
 	var (
 		failed, exited, skipped []string
 		reasons                 []string
@@ -860,14 +896,22 @@ func remoteFailureError(results []remote.CommandResult, jsonOutput bool) error {
 			byReason[r.Reason] = append(byReason[r.Reason], r)
 		}
 	}
-	if len(failed) == 0 {
+	if len(failed) == 0 && len(unreachable) == 0 {
 		return nil
+	}
+	var b strings.Builder
+	if len(unreachable) > 0 {
+		fmt.Fprintf(&b, "node ssh skipped %s with no %s value to connect to: %s. %s", nodeCount(len(unreachable)), attribute, hostList(unreachable), pickAttributeHint)
+		if len(failed) == 0 {
+			fmt.Fprintf(&b, " The command ran on the %s that had one.", hostCount(len(results)))
+			return errors.New(remote.SanitizeText(b.String()))
+		}
+		b.WriteString("\n\n")
 	}
 	where := "Each host's output is above, with the host name at the start of every line."
 	if jsonOutput {
 		where = "Each host's result is in the JSON above."
 	}
-	var b strings.Builder
 	fmt.Fprintf(&b, "node ssh failed on %d of %s: %s. %s", len(failed), hostCount(len(results)), hostList(failed), where)
 	for _, reason := range reasons {
 		hit := byReason[reason]

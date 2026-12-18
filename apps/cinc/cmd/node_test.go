@@ -1005,7 +1005,7 @@ func TestNodeSSHTargetsProjectsTheAttribute(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, projection := partialNodeSearchServer(t, tc.row)
-			targets, err := nodeSSHTargets(nodeSSHTestCmd(t, srv.URL), "name:web01", nodeSSHFlags{attribute: tc.attr})
+			targets, _, err := nodeSSHTargets(nodeSSHTestCmd(t, srv.URL), "name:web01", nodeSSHFlags{attribute: tc.attr})
 			if err != nil {
 				t.Fatalf("nodeSSHTargets: %v", err)
 			}
@@ -1034,7 +1034,7 @@ func TestNodeSSHTargetsReportsUnusableAttribute(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, _ := partialNodeSearchServer(t, tc.row)
-			_, err := nodeSSHTargets(nodeSSHTestCmd(t, srv.URL), "name:web01", nodeSSHFlags{attribute: tc.attr})
+			_, _, err := nodeSSHTargets(nodeSSHTestCmd(t, srv.URL), "name:web01", nodeSSHFlags{attribute: tc.attr})
 			if err == nil {
 				t.Fatal("want an error")
 			}
