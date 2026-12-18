@@ -51,8 +51,20 @@ module CincMetadata
       @name
     end
 
+    # version normalizes like Chef::Version, which Chef::Cookbook::Metadata
+    # stores the version as: "1.2" is "1.2.0", "01.2.3" is "1.2.3", and
+    # anything else is refused.
     def version(arg = nil)
-      @version = arg.to_s if arg
+      if arg
+        @version =
+          case arg.to_s
+          when /^(\d+)\.(\d+)\.(\d+)$/ then "#{$1.to_i}.#{$2.to_i}.#{$3.to_i}"
+          when /^(\d+)\.(\d+)$/ then "#{$1.to_i}.#{$2.to_i}.0"
+          else
+            @errors << "it sets version '#{arg}', but a cookbook version has to look like x.y.z or x.y, for example version '1.2.3'"
+            nil
+          end
+      end
       @version
     end
 
