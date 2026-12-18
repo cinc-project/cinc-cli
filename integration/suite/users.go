@@ -347,18 +347,25 @@ func testUserCreateInvalidName(t *testing.T, _ Target, c *cli) {
 }
 
 // testUserCreateMissingFields checks the fields erchef requires on create:
-// display_name, a valid email, and a password. Each omission is a 400.
+// display_name, a valid email, and a password. The CLI defaults the display
+// name to the username (as knife does) and refuses a missing email or
+// password itself; the server refuses a malformed email with a 400.
 func testUserCreateMissingFields(t *testing.T, _ Target, c *cli) {
+	name := uniqueName(t, "user")
+	c.run("user", "create", name, "--email", name+"@example.test", "--password", "pw-"+randomHex(t, 6),
+		"--key-file", filepath.Join(t.TempDir(), "user.pem"))
+	c.cleanup("user", "delete", name)
+	wantEqual(t, "display_name", showUser(c, name).DisplayName, name)
+
 	type attempt struct {
 		what  string
 		flags []string
 		want  []string
 	}
 	for _, a := range []attempt{
-		{"no display name", []string{"--email", "x@example.test", "--password", "pw-123456"}, []string{"display_name", "400"}},
-		{"no email", []string{"--display-name", "No Email", "--password", "pw-123456"}, []string{"email", "400"}},
+		{"no email", []string{"--display-name", "No Email", "--password", "pw-123456"}, []string{"--email"}},
 		{"bad email", []string{"--display-name", "Bad Email", "--email", "not-an-email", "--password", "pw-123456"}, []string{"email", "400"}},
-		{"no password", []string{"--display-name", "No Password", "--email", "x@example.test"}, []string{"password", "400"}},
+		{"no password", []string{"--display-name", "No Password", "--email", "x@example.test"}, []string{"--password"}},
 	} {
 		name := uniqueName(t, "user")
 		r := c.exec(runOpts{}, append([]string{"user", "create", name}, a.flags...)...)
