@@ -291,3 +291,81 @@ func TestBootstrapFailureSanitizesScriptOutputAndQuotesNames(t *testing.T) {
 	}
 	wantErrMentions(t, err, "boom", "cinc client delete 'web01;rm -rf ~'", "cinc node delete 'web01;rm -rf ~'")
 }
+
+// runNodeWithStdin runs the command tree with stdin, returning stdout,
+// stderr and the error.
+func runNodeWithStdin(t *testing.T, stdin string, args ...string) (string, string, error) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	root := newRootCmd()
+	var out, errOut bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&errOut)
+	root.SetIn(strings.NewReader(stdin))
+	root.SetArgs(args)
+	err := root.Execute()
+	return out.String(), errOut.String(), err
+}
+
+// TestNodeBootstrapDoesNotPromptWithoutATerminal pins that a bootstrap in a
+// script or a `while read host` loop names the node after the host rather
+// than reading a "Node name" answer from stdin, which would take the next
+// host's line and register this machine under that name.
+func TestNodeBootstrapDoesNotPromptWithoutATerminal(t *testing.T) {
+	swapTTY(t, false)
+	cfgPath := writeCommandConfig(t, "https://cinc.example.test")
+	out, errOut, err := runNodeWithStdin(t, "web02.example.com\n",
+		"node", "bootstrap", "web01.example.com", "--ssh-user", "ubuntu", "--dry-run", "--config", cfgPath)
+	if err != nil {
+		t.Fatalf("bootstrap --dry-run: %v", err)
+	}
+	if !strings.Contains(out, "node_name 'web01.example.com'") {
+		t.Errorf("node should be named after the host, got:\n%s", out)
+	}
+	if strings.Contains(out, "web02") {
+		t.Errorf("bootstrap read a node name from stdin without a terminal:\n%s", out)
+	}
+	if strings.Contains(out, "Node name") || strings.Contains(errOut, "Node name") {
+		t.Errorf("bootstrap prompted without a terminal; stdout:\n%s\nstderr:\n%s", out, errOut)
+	}
+}
+
+// TestNodeBootstrapPromptsOnStderrOnATerminal: on a terminal the prompts
+// still run, but on stderr, so stdout stays the command's output (the
+// --dry-run script, or --format json).
+func TestNodeBootstrapPromptsOnStderrOnATerminal(t *testing.T) {
+	swapTTY(t, true)
+	cfgPath := writeCommandConfig(t, "https://cinc.example.test")
+	out, errOut, err := runNodeWithStdin(t, "web02\n",
+		"node", "bootstrap", "web01.example.com", "--ssh-user", "ubuntu", "--dry-run", "--config", cfgPath)
+	if err != nil {
+		t.Fatalf("bootstrap --dry-run: %v", err)
+	}
+	if !strings.Contains(errOut, "Node name") {
+		t.Errorf("prompt should be on stderr, got stderr:\n%s", errOut)
+	}
+	if strings.Contains(out, "Node name") {
+		t.Errorf("prompt leaked into stdout:\n%s", out)
+	}
+	if !strings.Contains(out, "node_name 'web02'") {
+		t.Errorf("the answer should name the node, got:\n%s", out)
+	}
+}
+
+// TestNodeSSHDoesNotPromptWithoutATerminal: node ssh with a missing
+// argument in a script fails with the explanation instead of reading the
+// answer from stdin.
+func TestNodeSSHDoesNotPromptWithoutATerminal(t *testing.T) {
+	swapTTY(t, false)
+	runner := &hostRunner{}
+	useRunner(t, runner)
+	out, errOut, err := runNodeWithStdin(t, "ubuntu\n",
+		"node", "ssh", "web01.example.com", "uptime", "--skip-search", "--no-host-key-verify")
+	wantErrMentions(t, err, "--ssh-user")
+	if runner.calls != 0 {
+		t.Errorf("node ssh connected with a user read from stdin")
+	}
+	if strings.Contains(out+errOut, "SSH user [") {
+		t.Errorf("node ssh prompted without a terminal; stdout:\n%s\nstderr:\n%s", out, errOut)
+	}
+}
