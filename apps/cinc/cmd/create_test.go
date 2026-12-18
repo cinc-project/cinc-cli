@@ -1027,3 +1027,62 @@ func TestConfigCreateRejectsConflictingServerURLs(t *testing.T) {
 		t.Errorf("profile = %+v, want the one server URL given", p)
 	}
 }
+
+// Rotating only the key with flags must not touch the server URL: the
+// update starts from the profile on disk, and no URL flag means "keep it",
+// not "this is a Supermarket-only profile".
+func TestConfigureKeyOnlyUpdateKeepsServerURL(t *testing.T) {
+	for _, tc := range []struct{ url, profileFlag string }{
+		{"https://cinc.example.com/organizations/acme", ""},
+		{"https://cinc.example.com/organizations/acme", "default"},
+		{"http://localhost:8889", ""},
+		{"http://localhost:8889", "default"},
+	} {
+		url := tc.url
+		t.Run(url+" profile="+tc.profileFlag, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("HOME", dir)
+			cfgPath := filepath.Join(dir, "credentials")
+			seed := "[default]\ncinc_server_url = \"" + url + "\"\nclient_name = \"tim\"\nclient_key = \"/keys/tim.pem\"\nssl_verify_mode = \":verify_none\"\n"
+			if err := os.WriteFile(cfgPath, []byte(seed), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			root := newRootCmd()
+			root.SetOut(&bytes.Buffer{})
+			args := []string{"config", "create", "--config", cfgPath, "--client-name", "tim", "--client-key", "/keys/new.pem"}
+			if tc.profileFlag != "" {
+				args = append(args, "--profile", tc.profileFlag)
+			}
+			root.SetArgs(args)
+			if err := root.Execute(); err != nil {
+				t.Fatalf("config create: %v", err)
+			}
+
+			raw, _ := os.ReadFile(cfgPath)
+			cfg, err := config.Load(cfgPath)
+			if err != nil {
+				t.Fatalf("load: %v\n%s", err, raw)
+			}
+			p, ok := cfg.Profiles["default"]
+			if !ok {
+				t.Fatalf("profile [default] is gone (renamed?):\n%s", raw)
+			}
+			if len(cfg.Profiles) != 1 {
+				t.Errorf("want only [default], got %d profiles:\n%s", len(cfg.Profiles), raw)
+			}
+			if !strings.Contains(string(raw), url) {
+				t.Errorf("server URL %s was dropped:\n%s", url, raw)
+			}
+			if p.SupermarketSite != "" {
+				t.Errorf("supermarket_site = %q, want it left unset:\n%s", p.SupermarketSite, raw)
+			}
+			if p.SSLVerifyMode != ":verify_none" {
+				t.Errorf("ssl_verify_mode = %q, want it kept:\n%s", p.SSLVerifyMode, raw)
+			}
+			if p.KeyPath != "/keys/new.pem" {
+				t.Errorf("client_key = %q, want the new key", p.KeyPath)
+			}
+		})
+	}
+}

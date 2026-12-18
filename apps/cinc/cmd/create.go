@@ -76,7 +76,13 @@ cinc config create`,
 				profileNameExplicit = profileNameExplicit || answers.ProfileNameExplicit ||
 					answers.ProfileName != defaultProfileName
 				replaceFile = answers.ReplaceFile
-			} else if serverURL == "" && supermarketSite == "" {
+			}
+			// Updating a profile that's already there changes only what the
+			// user gave. A setting left out keeps its value; it doesn't mean
+			// "remove it", and no server URL doesn't make it a
+			// Supermarket-only profile.
+			_, updating := existingProfile(cfgPath, profileName, replaceFile)
+			if !updating && serverURL == "" && supermarketSite == "" {
 				supermarketSite = supermarket.DefaultSite
 			}
 			if err := checkServerURLFlag(serverURL); err != nil {
@@ -86,7 +92,7 @@ cinc config create`,
 			// [supermarket], where the supermarket commands look first. One
 			// with a Cinc Server keeps its name, whatever Supermarket it
 			// also names.
-			if !configureProfileExplicit(cmd) && !profileNameExplicit && !replaceFile &&
+			if !configureProfileExplicit(cmd) && !profileNameExplicit && !replaceFile && !updating &&
 				!isServerURL(serverURL) && isPublicSupermarketProfile(serverURL, supermarketSite) {
 				profileName = "supermarket"
 			}
@@ -119,13 +125,19 @@ cinc config create`,
 				if err != nil {
 					return err
 				}
-				p.ServerURL = updated.ServerURL
-				p.Org = updated.Org
-				p.RawServerURL = updated.RawServerURL
-				p.SupermarketSite = updated.SupermarketSite
+				if serverURL != "" || !updating {
+					p.ServerURL = updated.ServerURL
+					p.Org = updated.Org
+					p.RawServerURL = updated.RawServerURL
+				}
+				if updated.SupermarketSite != "" || !updating {
+					p.SupermarketSite = updated.SupermarketSite
+				}
+				if sslVerifyMode != "" || !updating {
+					p.SSLVerifyMode = updated.SSLVerifyMode
+				}
 				p.ClientName = updated.ClientName
 				p.KeyPath = updated.KeyPath
-				p.SSLVerifyMode = updated.SSLVerifyMode
 				return nil
 			})
 			if err != nil {
@@ -530,6 +542,25 @@ func serverURLFlag(values [len(serverURLFlags)]string) (string, error) {
 }
 
 // isServerURL reports whether raw is a Cinc Server URL, organization and all.
+// existingProfile returns the profile named name in the credentials file at
+// cfgPath, if there is one that this command will update in place rather
+// than replace.
+func existingProfile(cfgPath, name string, replaceFile bool) (config.Profile, bool) {
+	if replaceFile {
+		return config.Profile{}, false
+	}
+	path, err := config.ExpandHome(cfgPath)
+	if err != nil {
+		return config.Profile{}, false
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		return config.Profile{}, false
+	}
+	p, ok := cfg.Profiles[name]
+	return p, ok
+}
+
 func isServerURL(raw string) bool {
 	if raw == "" {
 		return false
