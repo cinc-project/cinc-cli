@@ -370,7 +370,13 @@ func testNodeBootstrap(t *testing.T, _ Target, c *cli) {
 	if len(cmds) == 0 {
 		t.Fatal("bootstrap ran no command over SSH")
 	}
-	script := strings.Join(cmds, "\n")
+	// The script holds the node's private key, so it must arrive on stdin:
+	// the command itself is a process argument on the target, readable by
+	// any local user through ps.
+	if command := strings.Join(cmds, "\n"); strings.Contains(command, "PRIVATE KEY") {
+		t.Errorf("bootstrap put the private key in the SSH command, where ps shows it:\n%s", command)
+	}
+	script := strings.Join(s.receivedStdin(), "\n")
 	for _, want := range []string{
 		"curl -fsSL 'https://omnitruck.cinc.sh/install.sh' -o",
 		"node_name '" + name + "'",
@@ -399,7 +405,7 @@ func testNodeBootstrapPolicy(t *testing.T, _ Target, c *cli) {
 
 	c.run(append([]string{"node", "bootstrap", "127.0.0.1", "--node-name", name,
 		"--policy-name", "appserver", "--policy-group", "prod"}, s.sshArgs()...)...)
-	script := strings.Join(s.received(), "\n")
+	script := strings.Join(s.receivedStdin(), "\n")
 	for _, want := range []string{`"policy_name": "appserver"`, `"policy_group": "prod"`} {
 		if !strings.Contains(script, want) {
 			t.Errorf("policy bootstrap script missing %q:\n%s", want, script)

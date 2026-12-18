@@ -347,7 +347,11 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --pol
 				fmt.Fprintln(cmd.OutOrStdout(), bootstrapCommand)
 				return nil
 			}
-			result := nodeRemoteRunner.Run(cmd.Context(), remote.Target{Host: target}, bootstrapCommand, remoteOptions(flags.nodeSSHFlags))
+			// The script carries the node's private key, so it goes on
+			// stdin; see remote.BootstrapExec.
+			sshOpts := remoteOptions(flags.nodeSSHFlags)
+			sshOpts.Stdin = []byte(bootstrapCommand)
+			result := nodeRemoteRunner.Run(cmd.Context(), remote.Target{Host: target}, remote.BootstrapExec, sshOpts)
 			if result.ExitCode != 0 {
 				return bootstrapFailedError(target, flags.nodeName, result)
 			}

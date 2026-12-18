@@ -39,6 +39,11 @@ type SSHOptions struct {
 	Timeout      time.Duration
 	UseAgent     bool
 	VerifyHost   bool
+	// Stdin, when set, is sent to the remote command's standard input. Use
+	// it for anything secret: the command string itself becomes an argument
+	// of the shell sshd starts, readable by every local user on the target
+	// through ps or /proc/<pid>/cmdline for as long as the command runs.
+	Stdin []byte
 }
 
 // CommandResult is the result of one command on one host.
@@ -119,6 +124,9 @@ func (NativeRunner) Run(ctx context.Context, target Target, command string, opts
 	var stdout, stderr bytes.Buffer
 	session.Stdout = &stdout
 	session.Stderr = &stderr
+	if opts.Stdin != nil {
+		session.Stdin = bytes.NewReader(opts.Stdin)
+	}
 	err = session.Run(command)
 	result.Stdout = stdout.String()
 	result.Stderr = stderr.String()
