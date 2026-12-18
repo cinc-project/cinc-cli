@@ -292,6 +292,38 @@ func TestBootstrapFailureSanitizesScriptOutputAndQuotesNames(t *testing.T) {
 	wantErrMentions(t, err, "boom", "cinc client delete 'web01;rm -rf ~'", "cinc node delete 'web01;rm -rf ~'")
 }
 
+// TestNodeSSHSkipsNodesWithoutTheAttribute pins that one node without the
+// --attribute value (a node that never converged has no fqdn) doesn't stop
+// the run: the others still run, the skipped node is reported on stderr and
+// in the final error, and the exit is non-zero.
+func TestNodeSSHSkipsNodesWithoutTheAttribute(t *testing.T) {
+	srv, _ := partialNodeSearchServer(t,
+		`{"name":"web01","fqdn":"web01.example.com"}`,
+		`{"name":"web02","fqdn":null}`,
+		`{"name":"web03","fqdn":""}`,
+	)
+	runner := &hostRunner{results: map[string]remote.CommandResult{"web01.example.com": {Stdout: "up\n"}}}
+	useRunner(t, runner)
+
+	out, errOut, err := runNodeWithStdin(t, "", "node", "ssh", "role:web", "uptime",
+		"--ssh-user", "ubuntu", "--no-host-key-verify", "--config", writeNodeConfig(t, srv.URL))
+	if runner.calls != 1 {
+		t.Errorf("runner ran %d times, want once, on web01", runner.calls)
+	}
+	if !strings.Contains(out, "web01.example.com\tup") {
+		t.Errorf("stdout should carry web01's output, got:\n%s", out)
+	}
+	for _, want := range []string{`"web02"`, `"web03"`, "fqdn"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("stderr should warn about %s, got:\n%s", want, errOut)
+		}
+	}
+	wantErrMentions(t, err, "web02", "web03", "--attribute")
+	if strings.Contains(err.Error(), "web01") {
+		t.Errorf("the error shouldn't name the node that ran:\n%s", err)
+	}
+}
+
 // runNodeWithStdin runs the command tree with stdin, returning stdout,
 // stderr and the error.
 func runNodeWithStdin(t *testing.T, stdin string, args ...string) (string, string, error) {

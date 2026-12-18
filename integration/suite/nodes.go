@@ -29,6 +29,7 @@ var nodeFamily = family{cases: []testCase{
 	{"nodes/ssh-skip-search", []string{"node ssh"}, testNodeSSHSkipSearch},
 	{"nodes/ssh-search", []string{"node ssh"}, testNodeSSHSearch},
 	{"nodes/ssh-search-merged-attribute", []string{"node ssh"}, testNodeSSHSearchMergedAttribute},
+	{"nodes/ssh-search-missing-attribute", []string{"node ssh"}, testNodeSSHSearchMissingAttribute},
 	{"nodes/bootstrap", []string{"node bootstrap"}, testNodeBootstrap},
 	{"nodes/bootstrap-policy", []string{"node bootstrap"}, testNodeBootstrapPolicy},
 }}
@@ -394,6 +395,46 @@ func testNodeSSHSearchMergedAttribute(t *testing.T, _ Target, c *cli) {
 		}
 		return nil
 	})
+}
+
+// testNodeSSHSearchMissingAttribute matches two nodes, one of which has no
+// fqdn (it never converged, so it has no automatic attributes, and the
+// partial search returns null for it). node ssh must still run on the other,
+// warn about the one it skipped, and fail naming it.
+func testNodeSSHSearchMissingAttribute(t *testing.T, _ Target, c *cli) {
+	s := startSSHServer(t, "hello from the reachable node\n")
+	reachable := uniqueName(t, "node")
+	file := writeJSON(t, map[string]any{
+		"name":             reachable,
+		"chef_environment": "_default",
+		"automatic":        map[string]any{"fqdn": "127.0.0.1"},
+	})
+	c.run("node", "create", reachable, "--file", file)
+	c.cleanup("node", "delete", reachable)
+	unconverged := uniqueName(t, "node")
+	createNode(c, unconverged)
+
+	query := "name:" + reachable + " OR name:" + unconverged
+	var r result
+	eventually(t, searchTimeout, func() error {
+		r = c.exec(runOpts{}, append([]string{"node", "ssh", query, "uptime"}, s.sshArgs()...)...)
+		if !strings.Contains(r.stdout, "hello from the reachable node") || !strings.Contains(r.stderr, unconverged) {
+			return fmt.Errorf("node ssh across a node without fqdn: %s", r)
+		}
+		return nil
+	})
+	if r.exitCode == 0 {
+		t.Errorf("node ssh skipped a node but exited 0: %s", r)
+	}
+	for _, want := range []string{unconverged, "fqdn", "--attribute"} {
+		if !strings.Contains(r.stderr, want) {
+			t.Errorf("stderr should mention %q: %s", want, r)
+		}
+	}
+	if strings.Contains(r.stderr, reachable) {
+		t.Errorf("stderr should not report the node that ran: %s", r)
+	}
+	wantSlice(t, "commands", s.received(), []string{"uptime"})
 }
 
 func testNodeBootstrap(t *testing.T, tgt Target, c *cli) {
