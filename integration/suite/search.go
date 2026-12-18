@@ -44,12 +44,16 @@ type searchJSON struct {
 func (c *cli) searchQuery(args ...string) (searchJSON, error) {
 	c.t.Helper()
 	r := c.exec(runOpts{}, append(append([]string{"search"}, args...), "--format", "json")...)
-	if r.exitCode != 0 {
+	if r.exitCode != 0 && r.exitCode != 1 {
 		return searchJSON{}, fmt.Errorf("search failed: %s", r)
 	}
 	var out searchJSON
 	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil {
-		return searchJSON{}, fmt.Errorf("decode %q: %v", r.stdout, err)
+		return searchJSON{}, fmt.Errorf("search: decode %q: %v\n%s", r.stdout, err, r)
+	}
+	// Like knife search and grep, no rows exits 1 and any rows exits 0.
+	if want := map[bool]int{true: 1, false: 0}[len(out.Rows) == 0]; r.exitCode != want {
+		return searchJSON{}, fmt.Errorf("search returned %d rows but exited %d, want %d: %s", len(out.Rows), r.exitCode, want, r)
 	}
 	return out, nil
 }
@@ -386,15 +390,31 @@ func testSearchPastTheEnd(t *testing.T, _ Target, c *cli) {
 	wantEqual(t, "rows", len(got.Rows), 0)
 }
 
-// testSearchNoMatch checks the empty result in each output form. The JSON
-// rows are an empty array, never null, so scripts can iterate them.
+// testSearchNoMatch checks the empty result in each output form. Like knife
+// search and grep, no match exits 1; the table's message goes to stderr with
+// no "Error:" line. The JSON rows are an empty array, never null, so scripts
+// can iterate them.
 func testSearchNoMatch(t *testing.T, _ Target, c *cli) {
 	query := "name:" + uniqueName(t, "ghost")
-	wantEqual(t, "table", c.run("search", "node", query), "No nodes matched.\n")
-	wantEqual(t, "role table", c.run("search", "role", query), "No roles matched.\n")
-	wantEqual(t, "-i", c.run("search", "node", query, "-i"), "")
+	noMatch := func(args ...string) result {
+		t.Helper()
+		r := c.exec(runOpts{}, args...)
+		if r.exitCode != 1 {
+			t.Fatalf("no match should exit 1: %s", r)
+		}
+		return r
+	}
+	r := noMatch("search", "node", query)
+	wantEqual(t, "table stdout", r.stdout, "")
+	wantEqual(t, "table stderr", r.stderr, "No nodes matched.\n")
+	wantEqual(t, "role table stderr", noMatch("search", "role", query).stderr, "No roles matched.\n")
+	r = noMatch("search", "node", query, "-i")
+	wantEqual(t, "-i stdout", r.stdout, "")
+	wantEqual(t, "-i stderr", r.stderr, "")
 	for _, extra := range [][]string{nil, {"--rows", "5"}} {
-		out := c.run(append([]string{"search", "node", query, "--format", "json"}, extra...)...)
+		r := noMatch(append([]string{"search", "node", query, "--format", "json"}, extra...)...)
+		wantEqual(t, fmt.Sprintf("json stderr %v", extra), r.stderr, "")
+		out := r.stdout
 		var raw map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(out), &raw); err != nil {
 			t.Fatalf("search %v --format json: %v\n%s", extra, err, out)

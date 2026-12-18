@@ -35,7 +35,9 @@ cinc search node 'role:web'`,
 			"The index is one of node, role, environment, client, or a data bag name.\n" +
 			"By default matches render as an aligned table; -a projects specific\n" +
 			"attributes into columns, -i prints just the names, and --format json\n" +
-			"emits the full result.",
+			"emits the full result.\n\n" +
+			"Like knife search and grep, it exits 1 when nothing matches, so you can\n" +
+			"use it in a shell condition. --format json still prints the empty result.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			index, query := args[0], args[1]
@@ -66,15 +68,29 @@ cinc search node 'role:web'`,
 			}
 
 			out := cmd.OutOrStdout()
+			// No match exits 1, like knife search and grep, so a script can
+			// write `if cinc search ...`. JSON still prints the empty
+			// result; the table's message goes to stderr, so stdout stays
+			// empty for a pipe.
+			noMatch := len(result.Rows) == 0
 			switch {
 			case format == printer.FormatJSON:
-				return printer.New(out, format).Value(result)
+				if err := printer.New(out, format).Value(result); err != nil {
+					return err
+				}
+			case noMatch:
+				if !idOnly {
+					fmt.Fprintf(cmd.ErrOrStderr(), "No %s matched.\n", plural(indexNoun(index)))
+				}
 			case idOnly:
 				return printer.New(out, format).List(searchIDs(result.Rows))
 			default:
 				renderSearchTable(out, index, attrs, result)
-				return nil
 			}
+			if noMatch {
+				return errNoSearchMatch
+			}
+			return nil
 		},
 	}
 	cmd.Flags().StringArrayVarP(&attrs, "attribute", "a", nil, "return only this attribute (repeatable); the requested attributes become the columns")
@@ -83,6 +99,10 @@ cinc search node 'role:web'`,
 	cmd.Flags().IntVar(&start, "start", 0, "offset of the first result to return")
 	return cmd
 }
+
+// errNoSearchMatch is the exit status of a search that matched nothing. The
+// command has already said so, so no "Error:" line follows.
+var errNoSearchMatch = fmt.Errorf("no search matches: %w", errAlreadyReported)
 
 // runSearch fetches results. With an explicit --rows it returns that single
 // page (reporting the server's total); otherwise it pages through every match
@@ -156,7 +176,8 @@ type searchColumn struct {
 	get    func(obj map[string]any) string
 }
 
-// renderSearchTable prints the aligned table and a count footer.
+// renderSearchTable prints the aligned table and a count footer. The caller
+// handles the no-match case.
 func renderSearchTable(out interface{ Write([]byte) (int, error) }, index string, attrs []string, result *cinc.SearchResult) {
 	columns := searchColumns(index, attrs)
 
@@ -176,10 +197,6 @@ func renderSearchTable(out interface{ Write([]byte) (int, error) }, index string
 	sort.Slice(lines, func(i, j int) bool { return lines[i].id < lines[j].id })
 
 	noun := indexNoun(index)
-	if len(lines) == 0 {
-		fmt.Fprintf(out, "No %s matched.\n", plural(noun))
-		return
-	}
 
 	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
 	headers := make([]string, len(columns))
