@@ -120,20 +120,85 @@ func TestStructuralEnterArrayDrillsIntoEntries(t *testing.T) {
 	}
 }
 
-func TestStructuralEnterEmptyArrayAddsEntry(t *testing.T) {
+// Opening an empty array must not change the document: a placeholder
+// entry added just by navigating would be saved as [null].
+func TestStructuralEnterEmptyArrayDoesNotAddEntry(t *testing.T) {
 	m := New([]byte(`{"l":[]}`), func([]byte) error { return nil })
 	m = down(m)  // key[0] -> block[0] (empty array)
-	m = enter(m) // opening an empty array gives it a first entry to edit
-	if m.state == stBlockEdit {
-		t.Fatal("entering an array should not open a raw block edit")
+	m = enter(m) // open the empty array
+	if got := string(m.Value()); strings.Contains(got, "null") {
+		t.Fatalf("opening an empty array added an entry: %q", got)
 	}
-	u := m.selected()
-	if u.typ != uScalar || !pathEq(u.path, []int{0, 0}) {
-		t.Errorf("expected a new first entry selected, got %+v", u)
-	}
+	m = press(m, tea.KeyEsc) // back out without typing anything
 	m = commit(m)
-	if !strings.Contains(string(m.Committed()), "null") {
-		t.Errorf("new entry not committed, got %q", m.Committed())
+	if got := string(m.Committed()); strings.Contains(got, "null") || !strings.Contains(got, `"l": []`) {
+		t.Errorf("empty array should stay empty, got %q", got)
+	}
+}
+
+// Entering an empty array opens it as a block so the user can type entries.
+func TestStructuralEnterEmptyArrayEditsAsBlock(t *testing.T) {
+	m := New([]byte(`{"l":[]}`), func([]byte) error { return nil })
+	m = down(m)
+	m = enter(m)
+	if m.state != stBlockEdit {
+		t.Fatalf("expected a block edit of the empty array, state=%v", m.state)
+	}
+	m.textarea.SetValue(`["a"]`)
+	m = ctrlD(m) // apply the block
+	m = commit(m)
+	if got := string(m.Committed()); !strings.Contains(got, `"a"`) {
+		t.Errorf("typed entry not committed, got %q", got)
+	}
+}
+
+// ApplyPending folds an open inline edit into the document, so an embedding
+// form that saves while the user is still typing keeps the edit.
+func TestApplyPendingCommitsInlineEdit(t *testing.T) {
+	m := New([]byte(`{"port":80}`), func([]byte) error { return nil })
+	m = down(m)
+	m = enter(m)
+	m.input.SetValue(`443`)
+	m, err := m.ApplyPending()
+	if err != nil {
+		t.Fatalf("ApplyPending: %v", err)
+	}
+	if m.Editing() {
+		t.Error("the inline edit should be closed after ApplyPending")
+	}
+	if got := string(m.Value()); !strings.Contains(got, `"port": 443`) {
+		t.Errorf("pending edit not applied, got %q", got)
+	}
+}
+
+func TestApplyPendingCommitsBlockEdit(t *testing.T) {
+	m := New([]byte(`{"o":{"a":1}}`), func([]byte) error { return nil })
+	m = down(m)
+	m = enter(m) // object block edit
+	m.textarea.SetValue(`{"a":2}`)
+	m, err := m.ApplyPending()
+	if err != nil {
+		t.Fatalf("ApplyPending: %v", err)
+	}
+	if got := string(m.Value()); !strings.Contains(got, `"a": 2`) {
+		t.Errorf("pending block edit not applied, got %q", got)
+	}
+}
+
+func TestApplyPendingRejectsInvalidEdit(t *testing.T) {
+	m := New([]byte(`{"port":80}`), func([]byte) error { return nil })
+	m = down(m)
+	m = enter(m)
+	m.input.SetValue(`not json`)
+	m, err := m.ApplyPending()
+	if err == nil {
+		t.Fatal("expected an error for an invalid pending edit")
+	}
+	if !m.Editing() {
+		t.Error("an invalid pending edit should stay open")
+	}
+	if got := string(m.Value()); !strings.Contains(got, `"port": 80`) {
+		t.Errorf("document changed by an invalid edit: %q", got)
 	}
 }
 

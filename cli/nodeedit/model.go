@@ -258,6 +258,16 @@ func (m Model) save() Model {
 			return m
 		}
 	}
+	// Fold in an attribute edit that's still open, or Ctrl-D would save the
+	// document as it was before the user started typing.
+	attrs, err := m.attrs.ApplyPending()
+	if err != nil {
+		m.errMsg = fmt.Sprintf("the attribute you're editing isn't valid JSON yet (%v). Fix it or press Esc to drop that edit, then save again", err)
+		m.setFocus(focusAttrs)
+		m.dived = true
+		return m
+	}
+	m.attrs = attrs
 	node, err := buildNode(
 		m.orig,
 		name,
