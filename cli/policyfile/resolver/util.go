@@ -11,6 +11,48 @@ import (
 // runListWrapperRE matches a run_list item wrapped as recipe[...] or role[...].
 var runListWrapperRE = regexp.MustCompile(`^(recipe|role)\[(.+)\]$`)
 
+// The forms Chef::RunList::RunListItem parses a run_list string with.
+var (
+	qualifiedRecipeRE = regexp.MustCompile(`^recipe\[([^\]@]+)(@([0-9]+(\.[0-9]+){1,2}))?\]$`)
+	qualifiedRoleRE   = regexp.MustCompile(`^role\[([^\]]+)\]$`)
+	versionedRecipeRE = regexp.MustCompile(`^([^@]+)(@([0-9]+(\.[0-9]+){1,2}))$`)
+)
+
+// runListItemKey is what makes two run_list items equal to chef:
+// Chef::RunList::RunListItem#== compares type, name and version.
+type runListItemKey struct{ typ, name, version string }
+
+func parseRunListItemKey(item string) runListItemKey {
+	if m := qualifiedRecipeRE.FindStringSubmatch(item); m != nil {
+		return runListItemKey{"recipe", m[1], m[3]}
+	}
+	if m := qualifiedRoleRE.FindStringSubmatch(item); m != nil {
+		return runListItemKey{"role", m[1], ""}
+	}
+	if m := versionedRecipeRE.FindStringSubmatch(item); m != nil {
+		return runListItemKey{"recipe", m[1], m[3]}
+	}
+	return runListItemKey{"recipe", item, ""}
+}
+
+// dedupeRunList drops every item equal to one already in the list, keeping
+// the first, the way chef builds the lock's run lists with Chef::RunList#<<.
+// "app" and "recipe[app]" are the same item; "app" and "app::default" are not,
+// even though both lock as recipe[app::default].
+func dedupeRunList(items []string) []string {
+	seen := make(map[runListItemKey]bool, len(items))
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		key := parseRunListItemKey(item)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, item)
+	}
+	return out
+}
+
 // normalizeRunList rewrites run_list items into chef's locked recipe[...] form,
 // mirroring PolicyfileCompiler#normalize_recipe: the qualifier and any @version
 // are stripped to the bare name, a recipe without "::" gets "::default"
@@ -28,6 +70,7 @@ func normalizeRunList(items []string) []any {
 // normalizeRunListStrings is normalizeRunList but typed as []string, for
 // building the canonical revision string.
 func normalizeRunListStrings(items []string) []string {
+	items = dedupeRunList(items)
 	out := make([]string, 0, len(items))
 	for _, item := range items {
 		out = append(out, "recipe["+recipeName(item)+"]")

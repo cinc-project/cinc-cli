@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 
 	cinc "github.com/cinc-project/cinc-api"
 
@@ -135,10 +133,17 @@ func readCookbookMetadata(ctx context.Context, eng *rubyeval.Engine, dir string)
 		return nil, fmt.Errorf("%s: %w", jsonPath, err)
 	}
 	// Normalize each dependency constraint through the same Semverse semantics
-	// chef applies, so the lock's solution_dependencies match. A JSON object
-	// has no order, so dependencies are sorted by name.
+	// chef applies, so the lock's solution_dependencies match. chef keeps the
+	// dependencies in the order the file lists them, so we do too.
 	md := &rubyeval.Metadata{Name: mj.Name, Version: mj.Version}
-	for _, n := range slices.Sorted(maps.Keys(mj.Dependencies)) {
+	order, err := metadataJSONDependencyOrder(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", jsonPath, err)
+	}
+	for _, n := range order {
+		if _, ok := mj.Dependencies[n]; !ok {
+			continue
+		}
 		c, err := ParseConstraint(mj.Dependencies[n])
 		if err != nil {
 			return nil, fmt.Errorf("%s depends on %q with a version constraint we can't read: %w", jsonPath, n, err)
@@ -146,4 +151,22 @@ func readCookbookMetadata(ctx context.Context, eng *rubyeval.Engine, dir string)
 		md.Dependencies = append(md.Dependencies, rubyeval.Dependency{Name: n, Constraint: normalizeConstraint(c)})
 	}
 	return md, nil
+}
+
+// metadataJSONDependencyOrder returns the names under metadata.json's
+// "dependencies" in the order the file lists them.
+func metadataJSONDependencyOrder(data []byte) ([]string, error) {
+	parsed, err := parseOrdered(data)
+	if err != nil {
+		return nil, err
+	}
+	root, ok := parsed.(*jsonObject)
+	if !ok {
+		return nil, nil
+	}
+	deps, ok := root.vals["dependencies"].(*jsonObject)
+	if !ok {
+		return nil, nil
+	}
+	return deps.keys, nil
 }

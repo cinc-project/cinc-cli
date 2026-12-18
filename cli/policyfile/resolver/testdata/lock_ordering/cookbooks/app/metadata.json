@@ -1,0 +1,8 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "dependencies": {
+    "zlib": ">= 0.0.0",
+    "alib": "~> 1.0"
+  }
+}

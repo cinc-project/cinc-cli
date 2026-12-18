@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -273,7 +274,7 @@ func canonicalizeInto(b *strings.Builder, v any) {
 		b.WriteString(val)
 		b.WriteByte('"')
 	case json.Number:
-		b.WriteString(val.String())
+		b.WriteString(canonicalNumber(val))
 	case bool:
 		if val {
 			b.WriteString("true")
@@ -286,4 +287,22 @@ func canonicalizeInto(b *strings.Builder, v any) {
 		raw, _ := json.Marshal(val)
 		b.Write(raw)
 	}
+}
+
+// canonicalNumber renders a number the way PolicyfileLock#canonicalize_elements
+// does. An Integer keeps its digits. A Float goes through
+// Kernel.format("%.15g"), so the 3.0, 1.0e+20 and 0.30000000000000004 Ruby's
+// JSON wrote hash as 3, 1e+20 and 0.3. Ruby writes every Float with a "." or
+// an exponent, which is how a Float is told apart from an Integer here. Go's
+// %.15g matches C's (and so Ruby's) for every finite double.
+func canonicalNumber(n json.Number) string {
+	s := n.String()
+	if !strings.ContainsAny(s, ".eE") {
+		return s
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return s
+	}
+	return fmt.Sprintf("%.15g", f)
 }

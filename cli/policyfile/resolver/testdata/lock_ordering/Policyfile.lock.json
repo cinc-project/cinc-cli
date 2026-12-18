@@ -1,0 +1,106 @@
+{
+  "revision_id": "26787dcf05defc9cdceb3d5831c34d975ed592cd2529e925813c2ce63f02e61a",
+  "name": "lock_ordering",
+  "run_list": [
+    "recipe[app::default]",
+    "recipe[app::default]",
+    "recipe[app::extra]"
+  ],
+  "named_run_lists": {
+    "zulu": [
+      "recipe[app::extra]"
+    ],
+    "alpha": [
+      "recipe[app::default]"
+    ]
+  },
+  "included_policy_locks": [
+
+  ],
+  "cookbook_locks": {
+    "alib": {
+      "version": "1.4.0",
+      "identifier": "3a831a380499bd0a3fac491e70f330ecafa83146",
+      "dotted_decimal_identifier": "16469697281431997.2884758960763123.53793117450566",
+      "source": "cookbooks/alib",
+      "cache_key": null,
+      "scm_info": null,
+      "source_options": {
+        "path": "cookbooks/alib"
+      }
+    },
+    "app": {
+      "version": "1.0.0",
+      "identifier": "6df055d0401a7e274653ae56613c682059382cb5",
+      "dotted_decimal_identifier": "30945023818209918.11054849312842044.114488145095861",
+      "source": "cookbooks/app",
+      "cache_key": null,
+      "scm_info": null,
+      "source_options": {
+        "path": "cookbooks/app"
+      }
+    },
+    "zlib": {
+      "version": "2.0.0",
+      "identifier": "1eda56185c2c02222fc8264d81da4b79de68821b",
+      "dotted_decimal_identifier": "8684312612056066.9622685890740698.82986794517019",
+      "source": "cookbooks/zlib",
+      "cache_key": null,
+      "scm_info": null,
+      "source_options": {
+        "path": "cookbooks/zlib"
+      }
+    }
+  },
+  "default_attributes": {
+    "ratio": 3.0,
+    "tiny": 0.1,
+    "huge": 1.0e+20,
+    "sum": 0.30000000000000004,
+    "count": 3
+  },
+  "override_attributes": {
+    "scale": {
+      "factor": 2.5,
+      "list": [
+        1.0,
+        2,
+        1.0e-05
+      ]
+    }
+  },
+  "solution_dependencies": {
+    "Policyfile": [
+      [
+        "alib",
+        ">= 0.0.0"
+      ],
+      [
+        "app",
+        ">= 0.0.0"
+      ],
+      [
+        "zlib",
+        ">= 0.0.0"
+      ]
+    ],
+    "dependencies": {
+      "alib (1.4.0)": [
+
+      ],
+      "app (1.0.0)": [
+        [
+          "zlib",
+          ">= 0.0.0"
+        ],
+        [
+          "alib",
+          "~> 1.0"
+        ]
+      ],
+      "zlib (2.0.0)": [
+
+      ]
+    }
+  }
+}
