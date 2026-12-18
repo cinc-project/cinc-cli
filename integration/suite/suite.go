@@ -38,6 +38,22 @@ type Target struct {
 	// skipped on this target: an upstream issue URL, or the behaviour
 	// observed. Every key must name an existing case and carry a reason.
 	Gaps map[string]string
+	// Serial lists cases that must not run alongside any other case on
+	// this target, as case names ("acls/node") or family prefixes ending
+	// in "/" ("orgs/"). They run one at a time, before the parallel cases
+	// start. Use it for a server that races concurrent changes to an object
+	// many cases share, and say why at the target.
+	Serial []string
+}
+
+// serial reports whether the case named name is in tgt.Serial.
+func (tgt Target) serial(name string) bool {
+	for _, s := range tgt.Serial {
+		if s == name || (strings.HasSuffix(s, "/") && strings.HasPrefix(name, s)) {
+			return true
+		}
+	}
+	return false
 }
 
 // testCase is one shared test. name is "<family>/<case>" and becomes the
@@ -105,15 +121,32 @@ func Run(t *testing.T, tgt Target) {
 	if err := checkGaps(names, tgt.Gaps); err != nil {
 		t.Fatalf("%s: %v", tgt.Name, err)
 	}
+	if err := tgt.checkSerial(names); err != nil {
+		t.Fatalf("%s: %v", tgt.Name, err)
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if reason, ok := tgt.Gaps[tc.name]; ok {
 				t.Skipf("known gap on %s: %s", tgt.Name, reason)
 			}
-			t.Parallel()
+			if !tgt.serial(tc.name) {
+				t.Parallel()
+			}
 			tc.run(t, tgt, newCLI(t, tgt))
 		})
 	}
+}
+
+// checkSerial rejects a Serial entry that matches no case, so a typo can't
+// quietly leave a racy case running in parallel.
+func (tgt Target) checkSerial(names []string) error {
+	var errs []error
+	for _, s := range tgt.Serial {
+		if !slices.ContainsFunc(names, func(n string) bool { return (Target{Serial: []string{s}}).serial(n) }) {
+			errs = append(errs, fmt.Errorf("serial entry %q matches no case", s))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // checkCases rejects duplicate case names, which would make a gap ambiguous.
