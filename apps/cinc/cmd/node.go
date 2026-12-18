@@ -87,6 +87,10 @@ cinc node create web01 --file web01.json`,
 			if err := validateRunList(splitCSV(runList)); err != nil {
 				return err
 			}
+			format, err := resolveFormat(cmd)
+			if err != nil {
+				return err
+			}
 			c, err := resolveClient(cmd)
 			if err != nil {
 				return err
@@ -114,8 +118,7 @@ cinc node create web01 --file web01.json`,
 			if _, err := c.Nodes.Create(cmd.Context(), &node); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Created node %q\n", node.Name)
-			return nil
+			return reportResult(cmd, format, node, "Created node %q\n", node.Name)
 		},
 	}
 	cmd.Flags().StringVarP(&environment, "environment", "E", "", "chef_environment for the new node")
@@ -140,6 +143,10 @@ func newNodeEditCmd() *cobra.Command {
 cinc node edit web01`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			format, err := resolveFormat(cmd)
+			if err != nil {
+				return err
+			}
 			c, err := resolveClient(cmd)
 			if err != nil {
 				return err
@@ -147,7 +154,7 @@ cinc node edit web01`,
 			name := args[0]
 
 			if inputFile == "" {
-				_, changed, err := c.Nodes.Modify(cmd.Context(), name, func(n *cinc.Node) error {
+				saved, changed, err := c.Nodes.Modify(cmd.Context(), name, func(n *cinc.Node) error {
 					edited, changed, err := editNodeForm(n)
 					if err != nil || !changed {
 						return err
@@ -160,11 +167,9 @@ cinc node edit web01`,
 					return err
 				}
 				if !changed {
-					fmt.Fprintf(cmd.OutOrStdout(), "Node %q unchanged\n", name)
-					return nil
+					return reportResult(cmd, format, saved, "Node %q unchanged\n", name)
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "Updated node %q\n", name)
-				return nil
+				return reportResult(cmd, format, saved, "Updated node %q\n", name)
 			}
 
 			updated, err := readJSONFile[cinc.Node](inputFile)
@@ -175,11 +180,11 @@ cinc node edit web01`,
 				return err
 			}
 			updated.Name = name
-			if _, _, err := c.Nodes.Update(cmd.Context(), &updated); err != nil {
+			saved, _, err := c.Nodes.Update(cmd.Context(), &updated)
+			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Updated node %q\n", name)
-			return nil
+			return reportResult(cmd, format, saved, "Updated node %q\n", name)
 		},
 	}
 	cmd.Flags().StringVar(&inputFile, "file", "", "read the updated node JSON from this file instead of launching the editor")
@@ -511,6 +516,10 @@ func newNodeDeleteCmd() *cobra.Command {
 cinc node delete web01`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			format, err := resolveFormat(cmd)
+			if err != nil {
+				return err
+			}
 			c, err := resolveClient(cmd)
 			if err != nil {
 				return err
@@ -519,8 +528,7 @@ cinc node delete web01`,
 			if _, err := c.Nodes.Delete(cmd.Context(), name); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Deleted node %q\n", name)
-			return nil
+			return reportResult(cmd, format, deletedJSON(name), "Deleted node %q\n", name)
 		},
 	}, nil, "")
 }

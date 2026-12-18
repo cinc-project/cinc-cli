@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"fmt"
-
 	cinc "github.com/cinc-project/cinc-api"
 	"github.com/spf13/cobra"
 
@@ -44,6 +42,10 @@ Create a role with its run list and attributes from a JSON file.
 cinc role create webserver --file webserver.json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			format, err := resolveFormat(cmd)
+			if err != nil {
+				return err
+			}
 			c, err := resolveClient(cmd)
 			if err != nil {
 				return err
@@ -64,8 +66,7 @@ cinc role create webserver --file webserver.json`,
 			if _, err := c.Roles.Create(cmd.Context(), &role); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Created role %q\n", role.Name)
-			return nil
+			return reportResult(cmd, format, role, "Created role %q\n", role.Name)
 		},
 	}
 	cmd.Flags().StringVarP(&description, "description", "d", "", "human-readable description for the new role")
@@ -87,6 +88,10 @@ func newRoleEditCmd() *cobra.Command {
 cinc role edit webserver`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			format, err := resolveFormat(cmd)
+			if err != nil {
+				return err
+			}
 			c, err := resolveClient(cmd)
 			if err != nil {
 				return err
@@ -111,18 +116,17 @@ cinc role edit webserver`,
 					return err
 				}
 				if unchanged(*current, *edited) {
-					fmt.Fprintf(cmd.OutOrStdout(), "Role %q unchanged\n", name)
-					return nil
+					return reportResult(cmd, format, current, "Role %q unchanged\n", name)
 				}
 				updated = *edited
 			}
 			updated.Name = name
 
-			if _, _, err := c.Roles.Update(cmd.Context(), &updated); err != nil {
+			saved, _, err := c.Roles.Update(cmd.Context(), &updated)
+			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Updated role %q\n", name)
-			return nil
+			return reportResult(cmd, format, saved, "Updated role %q\n", name)
 		},
 	}
 	cmd.Flags().StringVar(&inputFile, "file", "", "read the updated role JSON from this file instead of launching the editor")
@@ -164,6 +168,10 @@ func newRoleDeleteCmd() *cobra.Command {
 cinc role delete webserver`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			format, err := resolveFormat(cmd)
+			if err != nil {
+				return err
+			}
 			c, err := resolveClient(cmd)
 			if err != nil {
 				return err
@@ -172,8 +180,7 @@ cinc role delete webserver`,
 			if _, err := c.Roles.Delete(cmd.Context(), name); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Deleted role %q\n", name)
-			return nil
+			return reportResult(cmd, format, deletedJSON(name), "Deleted role %q\n", name)
 		},
 	}, nil, "")
 }

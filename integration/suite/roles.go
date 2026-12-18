@@ -27,6 +27,7 @@ var roleFamily = family{cases: []testCase{
 	{"roles/edit-needs-terminal", []string{"role edit"}, testRoleEditNeedsTerminal},
 	{"roles/forbidden", []string{"role list", "role show", "role create", "role edit", "role delete"}, testRoleForbidden},
 	{"roles/org-isolation", []string{"role list", "role show"}, testRoleOrgIsolation},
+	{"roles/format-json", []string{"role create", "role edit", "role delete"}, testRoleFormatJSON},
 }}
 
 func testRoleLifecycle(t *testing.T, _ Target, c *cli) {
@@ -285,4 +286,25 @@ func testRoleOrgIsolation(t *testing.T, _ Target, c *cli) {
 		t.Errorf("role %s created in %s is listed in %s", name, c.tgt.Org, c.tgt.OtherOrg)
 	}
 	wantNotFound(t, c.fail("role", "show", name, "--profile", "other"))
+}
+
+// testRoleFormatJSON checks that role create, edit and delete honor
+// --format json.
+func testRoleFormatJSON(t *testing.T, _ Target, c *cli) {
+	name := uniqueName(t, "role")
+	var r cinc.Role
+	c.json(&r, "role", "create", name, "--description", "App tier")
+	c.cleanup("role", "delete", name)
+	wantEqual(t, "create name", r.Name, name)
+	wantEqual(t, "create description", r.Description, "App tier")
+
+	r = cinc.Role{}
+	c.json(&r, "role", "edit", name, "--file", writeJSON(t, map[string]any{"name": name, "description": "Edited", "run_list": []string{"recipe[app]"}}))
+	wantEqual(t, "edit name", r.Name, name)
+	wantEqual(t, "edit description", r.Description, "Edited")
+
+	var deleted map[string]any
+	c.json(&deleted, "role", "delete", name)
+	wantEqual(t, "delete name", fmt.Sprint(deleted["name"]), name)
+	wantEqual(t, "delete deleted", fmt.Sprint(deleted["deleted"]), "true")
 }

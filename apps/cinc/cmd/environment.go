@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"fmt"
-
 	cinc "github.com/cinc-project/cinc-api"
 	"github.com/spf13/cobra"
 
@@ -38,6 +36,10 @@ func newEnvironmentEditCmd() *cobra.Command {
 cinc environment edit prod`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			format, err := resolveFormat(cmd)
+			if err != nil {
+				return err
+			}
 			c, err := resolveClient(cmd)
 			if err != nil {
 				return err
@@ -62,18 +64,17 @@ cinc environment edit prod`,
 					return err
 				}
 				if unchanged(*current, *edited) {
-					fmt.Fprintf(cmd.OutOrStdout(), "Environment %q unchanged\n", name)
-					return nil
+					return reportResult(cmd, format, current, "Environment %q unchanged\n", name)
 				}
 				updated = *edited
 			}
 			updated.Name = name
 
-			if _, _, err := c.Environments.Update(cmd.Context(), &updated); err != nil {
+			saved, _, err := c.Environments.Update(cmd.Context(), &updated)
+			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Updated environment %q\n", name)
-			return nil
+			return reportResult(cmd, format, saved, "Updated environment %q\n", name)
 		},
 	}
 	cmd.Flags().StringVar(&inputFile, "file", "", "read the updated environment JSON from this file instead of launching the editor")
@@ -128,6 +129,10 @@ Create an environment with its cookbook constraints and attributes from a JSON f
 cinc environment create prod --file prod.json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			format, err := resolveFormat(cmd)
+			if err != nil {
+				return err
+			}
 			c, err := resolveClient(cmd)
 			if err != nil {
 				return err
@@ -148,8 +153,7 @@ cinc environment create prod --file prod.json`,
 			if _, err := c.Environments.Create(cmd.Context(), &env); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Created environment %q\n", env.Name)
-			return nil
+			return reportResult(cmd, format, env, "Created environment %q\n", env.Name)
 		},
 	}
 	cmd.Flags().StringVarP(&description, "description", "d", "", "human-readable description for the new environment")
@@ -166,6 +170,10 @@ func newEnvironmentDeleteCmd() *cobra.Command {
 cinc environment delete prod`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			format, err := resolveFormat(cmd)
+			if err != nil {
+				return err
+			}
 			c, err := resolveClient(cmd)
 			if err != nil {
 				return err
@@ -174,8 +182,7 @@ cinc environment delete prod`,
 			if _, err := c.Environments.Delete(cmd.Context(), name); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Deleted environment %q\n", name)
-			return nil
+			return reportResult(cmd, format, deletedJSON(name), "Deleted environment %q\n", name)
 		},
 	}, nil, "")
 }

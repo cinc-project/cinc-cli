@@ -25,6 +25,7 @@ var nodeFamily = family{cases: []testCase{
 	{"nodes/status", []string{"node status"}, testNodeStatus},
 	{"nodes/environment-set", []string{"node environment-set"}, testNodeEnvironmentSet},
 	{"nodes/policy-set", []string{"node policy-set"}, testNodePolicySet},
+	{"nodes/format-json", []string{"node create", "node edit", "node environment-set", "node policy-set", "node delete"}, testNodeFormatJSON},
 	{"nodes/ssh-skip-search", []string{"node ssh"}, testNodeSSHSkipSearch},
 	{"nodes/ssh-search", []string{"node ssh"}, testNodeSSHSearch},
 	{"nodes/ssh-search-merged-attribute", []string{"node ssh"}, testNodeSSHSearchMergedAttribute},
@@ -470,4 +471,39 @@ func testNodeBootstrapPolicy(t *testing.T, _ Target, c *cli) {
 	if strings.Contains(script, "chef_environment") {
 		t.Errorf("policy bootstrap must not set chef_environment:\n%s", script)
 	}
+}
+
+// testNodeFormatJSON checks that the mutating node commands honor --format
+// json: each prints the node as the server now holds it (a delete prints its
+// name), never a sentence.
+func testNodeFormatJSON(t *testing.T, _ Target, c *cli) {
+	name := uniqueName(t, "node")
+	var n cinc.Node
+	c.json(&n, "node", "create", name, "--environment", "_default", "--run-list", "recipe[base]")
+	c.cleanup("node", "delete", name)
+	wantEqual(t, "create name", n.Name, name)
+	wantSlice(t, "create run list", n.RunList, []string{"recipe[base]"})
+
+	n = cinc.Node{}
+	c.json(&n, "node", "edit", name, "--file", writeJSON(t, map[string]any{"name": name, "chef_environment": "_default", "run_list": []string{"recipe[app]"}}))
+	wantEqual(t, "edit name", n.Name, name)
+	wantSlice(t, "edit run list", n.RunList, []string{"recipe[app]"})
+
+	env := uniqueName(t, "env")
+	createEnvironment(c, env)
+	for range 2 { // the second run changes nothing and still prints the node
+		n = cinc.Node{}
+		c.json(&n, "node", "environment-set", name, env)
+		wantEqual(t, "environment-set environment", n.Environment, env)
+	}
+
+	n = cinc.Node{}
+	c.json(&n, "node", "policy-set", name, "prod", "base")
+	wantEqual(t, "policy-set group", n.PolicyGroup, "prod")
+	wantEqual(t, "policy-set name", n.PolicyName, "base")
+
+	var deleted map[string]any
+	c.json(&deleted, "node", "delete", name)
+	wantEqual(t, "delete name", fmt.Sprint(deleted["name"]), name)
+	wantEqual(t, "delete deleted", fmt.Sprint(deleted["deleted"]), "true")
 }
