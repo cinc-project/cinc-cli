@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"fmt"
-
 	cinc "github.com/cinc-project/cinc-api"
 	"github.com/spf13/cobra"
 )
@@ -18,6 +16,10 @@ func newNodeEnvironmentSetCmd() *cobra.Command {
 cinc node environment-set web01 prod`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			format, err := resolveFormat(cmd)
+			if err != nil {
+				return err
+			}
 			c, err := resolveClient(cmd)
 			if err != nil {
 				return err
@@ -31,11 +33,9 @@ cinc node environment-set web01 prod`,
 				return err
 			}
 			if !changed {
-				fmt.Fprintf(cmd.OutOrStdout(), "Node %q is already in environment %q, so there's nothing to change\n", name, node.EnvironmentName())
-				return nil
+				return reportResult(cmd, format, node, "Node %q is already in environment %q, so there's nothing to change\n", name, node.EnvironmentName())
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Set node %q environment to %q\n", name, node.EnvironmentName())
-			return nil
+			return reportResult(cmd, format, node, "Set node %q environment to %q\n", name, node.EnvironmentName())
 		},
 	}
 }
@@ -51,6 +51,10 @@ func newNodePolicySetCmd() *cobra.Command {
 cinc node policy-set web01 prod base`,
 		Args: cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			format, err := resolveFormat(cmd)
+			if err != nil {
+				return err
+			}
 			c, err := resolveClient(cmd)
 			if err != nil {
 				return err
@@ -64,11 +68,9 @@ cinc node policy-set web01 prod base`,
 				return err
 			}
 			if !changed {
-				fmt.Fprintf(cmd.OutOrStdout(), "Node %q already uses policy %q in group %q, so there's nothing to change\n", name, node.PolicyName, node.PolicyGroup)
-				return nil
+				return reportResult(cmd, format, node, "Node %q already uses policy %q in group %q, so there's nothing to change\n", name, node.PolicyName, node.PolicyGroup)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Set node %q to policy %q in group %q\n", name, node.PolicyName, node.PolicyGroup)
-			return nil
+			return reportResult(cmd, format, node, "Set node %q to policy %q in group %q\n", name, node.PolicyName, node.PolicyGroup)
 		},
 	}
 }

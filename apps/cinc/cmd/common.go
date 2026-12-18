@@ -638,6 +638,22 @@ func listNames[V any](ctx context.Context, list func(context.Context) (map[strin
 	return slices.Sorted(maps.Keys(index)), nil
 }
 
+// reportResult finishes a create, edit, set or delete. Under --format json it
+// prints v: the object as the server now holds it, or deletedJSON for a
+// delete. Otherwise it prints the human sentence built from human and args.
+func reportResult(cmd *cobra.Command, format printer.Format, v any, human string, args ...any) error {
+	if format == printer.FormatJSON {
+		return printer.New(cmd.OutOrStdout(), format).Value(v)
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), human, args...)
+	return nil
+}
+
+// deletedJSON is what a delete prints under --format json.
+func deletedJSON(name string) map[string]any {
+	return map[string]any{"name": name, "deleted": true}
+}
+
 // addYesFlag gives a delete command knife's -y/--yes flag. A command that asks
 // before deleting passes assumeYes, which the flag sets to skip the prompt, and
 // the usage to show for it. A command that never asks passes nil: it still

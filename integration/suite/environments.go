@@ -28,6 +28,7 @@ var environmentFamily = family{cases: []testCase{
 	{"environments/invalid-cookbook-constraint", []string{"environment create", "environment edit"}, testEnvironmentInvalidConstraint},
 	{"environments/bad-file", []string{"environment create", "environment edit"}, testEnvironmentBadFile},
 	{"environments/edit-needs-terminal", []string{"environment edit"}, testEnvironmentEditNeedsTerminal},
+	{"environments/format-json", []string{"environment create", "environment edit", "environment delete"}, testEnvironmentFormatJSON},
 	{"environments/forbidden", []string{"environment list", "environment show", "environment create", "environment edit", "environment delete"}, testEnvironmentForbidden},
 	{"environments/org-isolation", []string{"environment create", "environment list"}, testEnvironmentOrgIsolation},
 }}
@@ -324,4 +325,26 @@ func testEnvironmentOrgIsolation(t *testing.T, _ Target, c *cli) {
 	if !listed(c, name, "environment", "list") {
 		t.Errorf("%s lost its own environment %s", c.tgt.Org, name)
 	}
+}
+
+// testEnvironmentFormatJSON checks that environment create, edit and delete
+// honor --format json.
+func testEnvironmentFormatJSON(t *testing.T, _ Target, c *cli) {
+	name := uniqueName(t, "env")
+	var e cinc.Environment
+	c.json(&e, "environment", "create", name, "--description", "Staging")
+	c.cleanup("environment", "delete", name)
+	wantEqual(t, "create name", e.Name, name)
+	wantEqual(t, "create description", e.Description, "Staging")
+
+	e = cinc.Environment{}
+	c.json(&e, "environment", "edit", name, "--file", writeJSON(t, map[string]any{"name": name, "description": "Edited", "cookbook_versions": map[string]string{"app": "= 1.0.0"}}))
+	wantEqual(t, "edit name", e.Name, name)
+	wantEqual(t, "edit description", e.Description, "Edited")
+	wantEqual(t, "edit constraint", e.CookbookVersions["app"], "= 1.0.0")
+
+	var deleted map[string]any
+	c.json(&deleted, "environment", "delete", name)
+	wantEqual(t, "delete name", fmt.Sprint(deleted["name"]), name)
+	wantEqual(t, "delete deleted", fmt.Sprint(deleted["deleted"]), "true")
 }
