@@ -49,6 +49,24 @@ You can keep as many profiles as you like in one file (a default, a
 staging server, a Supermarket-only identity) and choose between them
 per command. See [Selecting a profile](#selecting-a-profile) below.
 
+A file shared with knife may hold more than profiles, and `cinc` reads
+it the way Chef does:
+
+- A setting above the first profile, like knife's `editor = "vim"`, is
+  left alone. The exception is a profile key such as `client_name`
+  written there: that usually means a missing `[default]` line, so
+  `cinc` reports it instead of ignoring it.
+- Chef's global `[default_secrets_provider]` table isn't a profile and
+  is skipped.
+- A profile that takes a value from a Chef secrets provider, like
+  `client_key = { secret = "kv/tim", field = "key" }`, can't be used by
+  `cinc`, which doesn't fetch secrets yet. Picking that profile gives an
+  error that says so; the file's other profiles keep working. The same
+  goes for a profile with a value of the wrong kind, such as a number
+  where a path belongs.
+
+When `cinc` rewrites the file, it keeps all of these as they were.
+
 ## Every configuration key
 
 All keys are strings. Only `client_name`, `client_key`, and a server

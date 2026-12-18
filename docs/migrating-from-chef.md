@@ -44,7 +44,10 @@ each profile (`client_name`, `client_key`, `ssl_verify_mode`,
 `supermarket_key` overrides), so nothing gets dropped. Keys `cinc` has
 no use for, such as knife's `node_name`, `validation_key` or a `knife`
 table, are copied as they are, so the new file still holds everything
-the old one did. As part of the copy it **modernizes** a legacy
+the old one did. The same goes for settings outside any profile (knife's
+`editor`, Chef's `[default_secrets_provider]` table) and for a profile
+that takes a value from a Chef secrets provider, which `cinc` can't use
+yet but keeps for knife. As part of the copy it **modernizes** a legacy
 `chef_server_url` into the cinc-canonical `cinc_server_url`; everything
 else keeps its name. Your `~/.chef/credentials` is left untouched.
 

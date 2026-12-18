@@ -66,6 +66,7 @@ var cliFamily = family{cases: []testCase{
 	{"cli/migration-keeps-invalid-ssl-mode", []string{"config validate"}, testMigrationKeepsInvalidSSLMode},
 	{"cli/migration-orgless-server-url", []string{"node list"}, testMigrationOrglessServerURL},
 	{"cli/migration-unusable-chef-file", []string{"node list"}, testMigrationUnusableChefFile},
+	{"cli/migration-chef19-extras", []string{"node list"}, testMigrationChef19Extras},
 	{"cli/first-run-gate-eof", []string{"node list"}, testFirstRunGateEOF},
 	{"cli/first-run-location-tilde", []string{"node list"}, testFirstRunLocationTilde},
 	{"cli/first-run-accept-defaults", []string{"node list"}, testFirstRunAcceptDefaults},

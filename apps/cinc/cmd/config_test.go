@@ -578,3 +578,43 @@ cinc_server_url = "%s/organizations/acme"
 		t.Errorf("unknown --profile: err = %v, want one naming the profile and %s", err, cfgPath)
 	}
 }
+
+// A knife file with Chef 19 extras (a top-level setting, the secrets
+// provider table, a profile using a secret) validates the profiles cinc can
+// use and fails only the one it can't.
+func TestConfigValidateFailsOnlyAProfileItCannotRead(t *testing.T) {
+	srv := configValidateServer(t, http.StatusOK)
+	cfgPath := writeValidateConfig(t, fmt.Sprintf(`
+editor = "vim"
+
+[default_secrets_provider]
+name = "hashicorp-vault"
+
+[default]
+client_name = "tim"
+client_key = %q
+cinc_server_url = "%s/organizations/acme"
+
+[prod]
+client_name = "tim"
+client_key = { secret = "kv/tim", field = "key" }
+cinc_server_url = "%s/organizations/acme"
+`, writeTestKey(t), srv.URL, srv.URL))
+
+	root := newRootCmd()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"config", "validate", cfgPath})
+	_ = root.Execute()
+
+	got := out.String()
+	for _, want := range []string{"default profile [VALID]", "prod profile [INVALID]", "secrets provider"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output should contain %q, got:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "default_secrets_provider profile") {
+		t.Errorf("default_secrets_provider was checked as a profile:\n%s", got)
+	}
+}

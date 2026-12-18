@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/url"
+	"os"
 	"regexp"
 	"runtime"
 	"slices"
@@ -309,4 +310,69 @@ func displayKey(key string) string {
 		return key
 	}
 	return fmt.Sprintf("%s in [%s]", name, profile)
+}
+
+// unreadableError explains a profile Load could read only in part: a key
+// holds a secrets-provider reference, or a value of the wrong kind. Only
+// this profile is affected, so the message points at the others too.
+func (p Profile) unreadableError(cause error) error {
+	other := "Or pick another profile with --profile (or CINC_PROFILE)."
+	if sp, ok := errors.AsType[*secretsProviderError](cause); ok {
+		return explain(cause, `%s gets %s from a secrets provider (%s = { secret = ... }), and %s can't fetch secrets from a secrets provider yet, so it can't use this profile.
+
+Write the value itself into the profile instead, for example:
+%s
+%s`,
+			p.where(), sp.key, sp.key, progname.Get(), p.snippet(sp.key, secretExample(sp.key)), other)
+	}
+	if problem, line, ok := tomlProblem(cause); ok {
+		return explain(cause, "we can't use %s: %s. Fix line %d, or pick another profile with --profile (or CINC_PROFILE).", p.where(), problem, line)
+	}
+	return explain(cause, "we can't use %s: %v. Fix the profile, or pick another one with --profile (or CINC_PROFILE).", p.where(), cause)
+}
+
+// secretExample is the example value unreadableError shows for key.
+func secretExample(key string) string {
+	switch key {
+	case "client_key", "supermarket_key":
+		return "~/.cinc/your-name.pem"
+	case "cinc_server_url", "chef_server_url":
+		return exampleServerURL
+	}
+	return "..."
+}
+
+// profileErrorKey is the key a wrong-kind-of-value error names, for a
+// validation issue's field, or "profile" when it names none.
+func profileErrorKey(err error) string {
+	if e, ok := errors.AsType[*explainedError](err); ok {
+		err = e.err
+	}
+	var lastKey string
+	if perr, ok := errors.AsType[toml.ParseError](err); ok {
+		lastKey = perr.LastKey
+	} else if m := tomlErrorText.FindStringSubmatch(err.Error()); m != nil {
+		lastKey = m[2]
+	}
+	if _, key, ok := strings.Cut(lastKey, "."); ok {
+		return key
+	}
+	return "profile"
+}
+
+// strayKeyError is Load's error for a profile setting written above the
+// first profile header, on the line it appears. It is shaped like the
+// parser's own error so syntaxError and TOMLProblem explain it the same way.
+func strayKeyError(path, key string) error {
+	line := 0
+	if data, err := os.ReadFile(path); err == nil {
+		pattern := regexp.MustCompile(`^\s*"?` + regexp.QuoteMeta(key) + `"?\s*=`)
+		for i, text := range strings.Split(string(data), "\n") {
+			if pattern.MatchString(text) {
+				line = i + 1
+				break
+			}
+		}
+	}
+	return toml.ParseError{Message: "expected table", LastKey: key, Position: toml.Position{Line: line}}
 }

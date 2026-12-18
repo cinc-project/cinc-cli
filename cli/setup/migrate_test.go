@@ -393,3 +393,55 @@ func assertMigrateMessage(t *testing.T, err error, want ...string) {
 		t.Errorf("error should read as prose without a package prefix or em dash, got:\n%s", err)
 	}
 }
+
+// A Chef 19 knife file loads in chef-config: a top-level setting, the
+// default_secrets_provider table and a profile whose key comes from a
+// secrets provider. Migration copies all of it, rewriting only the profiles
+// cinc can read, so nothing knife relies on is lost.
+func TestMigrateChefKeepsChefSettingsOutsideProfiles(t *testing.T) {
+	chefPath := writeChefCredentials(t, `
+editor = "vim"
+
+[default_secrets_provider]
+name = "hashicorp-vault"
+
+[default]
+chef_server_url = "https://chef.example.com/organizations/acme"
+client_name     = "tim"
+client_key      = "/keys/tim.pem"
+
+[prod]
+chef_server_url = "https://prod.example.com/organizations/acme"
+client_name     = "tim"
+client_key      = { secret = "kv/tim", field = "key" }
+`)
+	if err := CheckChef(chefPath); err != nil {
+		t.Fatalf("CheckChef: %v", err)
+	}
+	cincPath := filepath.Join(t.TempDir(), ".cinc", "credentials")
+	n, err := MigrateChef(chefPath, cincPath)
+	if err != nil {
+		t.Fatalf("MigrateChef: %v", err)
+	}
+	if n != 2 {
+		t.Errorf("MigrateChef = %d profiles, want 2", n)
+	}
+	var got map[string]any
+	if _, err := toml.DecodeFile(cincPath, &got); err != nil {
+		t.Fatalf("decode migrated file: %v", err)
+	}
+	if got["editor"] != "vim" {
+		t.Errorf("editor = %v, want vim", got["editor"])
+	}
+	if sp, _ := got["default_secrets_provider"].(map[string]any); sp["name"] != "hashicorp-vault" {
+		t.Errorf("default_secrets_provider = %v", got["default_secrets_provider"])
+	}
+	def, _ := got["default"].(map[string]any)
+	if def["cinc_server_url"] != "https://chef.example.com/organizations/acme" {
+		t.Errorf("default = %v, want it migrated", def)
+	}
+	prod, _ := got["prod"].(map[string]any)
+	if key, _ := prod["client_key"].(map[string]any); key["secret"] != "kv/tim" {
+		t.Errorf("prod = %v, want it copied as is", prod)
+	}
+}
