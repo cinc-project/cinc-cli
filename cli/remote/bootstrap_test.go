@@ -240,3 +240,102 @@ func TestQuoteArgOnlyQuotesWhenNeeded(t *testing.T) {
 		}
 	}
 }
+
+const testCACert = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"
+
+// TestBootstrapCommandInstallsTrustedCerts pins that the node trusts what
+// the CLI trusts: the profile's trusted certificates are copied into
+// /etc/cinc/trusted_certs and client.rb points there. Without them, a node
+// bootstrapped against a server with a private CA is registered and then
+// fails TLS on its first cinc-client run.
+func TestBootstrapCommandInstallsTrustedCerts(t *testing.T) {
+	script, err := BootstrapCommand(BootstrapOptions{
+		NodeName:     "web01",
+		ServerURL:    "https://cinc.example.test/organizations/acme",
+		ClientKeyPEM: "PRIVATE KEY",
+		Sudo:         true,
+		TrustedCerts: []TrustedCert{{Name: "ca.pem", PEM: testCACert}},
+	})
+	if err != nil {
+		t.Fatalf("BootstrapCommand: %v", err)
+	}
+	for _, want := range []string{
+		"sudo mkdir -p /etc/cinc/trusted_certs",
+		"sudo tee '/etc/cinc/trusted_certs/ca.pem'",
+		testCACert,
+		"trusted_certs_dir '/etc/cinc/trusted_certs'",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("script missing %q:\n%s", want, script)
+		}
+	}
+	// The certificates must be in place before cinc-client first runs.
+	if strings.Index(script, testCACert) > strings.Index(script, "cinc-client -j") {
+		t.Errorf("certificates are written after the first cinc-client run:\n%s", script)
+	}
+}
+
+func TestBootstrapCommandWithoutTrustedCertsWritesNone(t *testing.T) {
+	script, err := BootstrapCommand(BootstrapOptions{
+		NodeName:     "web01",
+		ServerURL:    "https://cinc.example.test/organizations/acme",
+		ClientKeyPEM: "PRIVATE KEY",
+	})
+	if err != nil {
+		t.Fatalf("BootstrapCommand: %v", err)
+	}
+	if strings.Contains(script, "trusted_certs") {
+		t.Errorf("no certificates to trust, but the script mentions trusted_certs:\n%s", script)
+	}
+}
+
+// A certificate file name lands in a shell command on the target; one that
+// isn't a plain file name is refused rather than escaped.
+func TestBootstrapCommandRejectsOddCertNames(t *testing.T) {
+	for _, name := range []string{"../client.pem", "a/b.pem", "", ".", "..", "ca\n.pem"} {
+		_, err := BootstrapCommand(BootstrapOptions{
+			NodeName:     "web01",
+			ServerURL:    "https://cinc.example.test/organizations/acme",
+			ClientKeyPEM: "PRIVATE KEY",
+			TrustedCerts: []TrustedCert{{Name: name, PEM: testCACert}},
+		})
+		if err == nil {
+			t.Errorf("certificate name %q was accepted", name)
+		}
+	}
+}
+
+// TestClientRBCarriesSSLVerifyMode: the profile's ssl_verify_mode carries
+// over to the node.
+func TestClientRBCarriesSSLVerifyMode(t *testing.T) {
+	for _, tc := range []struct {
+		mode    string
+		want    []string
+		notWant []string
+	}{
+		{"", nil, []string{"ssl_verify_mode"}},
+		{":verify_peer", []string{"ssl_verify_mode :verify_peer\n"}, nil},
+		{":verify_none", []string{"ssl_verify_mode :verify_none\n"}, nil},
+	} {
+		rb := clientRB(BootstrapOptions{NodeName: "web01", ServerURL: "https://x/organizations/o", SSLVerifyMode: tc.mode})
+		for _, want := range tc.want {
+			if !strings.Contains(rb, want) {
+				t.Errorf("mode %q: client.rb missing %q:\n%s", tc.mode, want, rb)
+			}
+		}
+		for _, notWant := range tc.notWant {
+			if strings.Contains(rb, notWant) {
+				t.Errorf("mode %q: client.rb should not contain %q:\n%s", tc.mode, notWant, rb)
+			}
+		}
+	}
+}
+
+func TestValidateBootstrapOptionsRejectsUnknownSSLVerifyMode(t *testing.T) {
+	err := ValidateBootstrapOptions(BootstrapOptions{
+		NodeName: "web01", ServerURL: "https://x/organizations/o", SSLVerifyMode: "verify_none; system('id')",
+	})
+	if err == nil {
+		t.Fatal("an ssl_verify_mode that isn't :verify_peer or :verify_none was accepted")
+	}
+}

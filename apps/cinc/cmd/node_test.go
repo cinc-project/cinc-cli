@@ -1064,3 +1064,55 @@ func TestNodeSSHHostRejectsNonScalarAttribute(t *testing.T) {
 		t.Errorf("error %q leaks Go map formatting", err)
 	}
 }
+
+// TestNodeBootstrapCarriesTheProfilesTLSTrust pins that the node is told to
+// trust the server the way the CLI does: the certificates the profile's
+// trusted_certs_dir holds are installed on the node, and ssl_verify_mode is
+// written to its client.rb. Files the CLI doesn't load aren't copied.
+func TestNodeBootstrapCarriesTheProfilesTLSTrust(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	tlsSrv := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(tlsSrv.Close)
+	caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tlsSrv.Certificate().Raw}))
+	certs := t.TempDir()
+	for name, content := range map[string]string{"ca.pem": caPEM, "notes.txt": "not a cert", "broken.crt": "garbage"} {
+		if err := os.WriteFile(filepath.Join(certs, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfgPath := filepath.Join(t.TempDir(), "credentials")
+	cfg := fmt.Sprintf(`[default]
+cinc_server_url   = "https://cinc.example.test/organizations/acme"
+client_name       = "tim"
+client_key        = %q
+trusted_certs_dir = %q
+ssl_verify_mode   = ":verify_peer"
+`, writeTestKey(t), certs)
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	root := newRootCmd()
+	var buf bytes.Buffer
+	root.SetOut(&buf)
+	root.SetArgs([]string{"node", "bootstrap", "web01.example.test", "--node-name", "web01", "--ssh-user", "ubuntu", "--config", cfgPath, "--dry-run"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("cinc node bootstrap --dry-run: %v", err)
+	}
+	got := buf.String()
+	for _, want := range []string{
+		"tee '/etc/cinc/trusted_certs/ca.pem'",
+		strings.TrimSpace(caPEM),
+		"trusted_certs_dir '/etc/cinc/trusted_certs'",
+		"ssl_verify_mode :verify_peer",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("bootstrap script missing %q:\n%s", want, got)
+		}
+	}
+	for _, notWant := range []string{"notes.txt", "broken.crt"} {
+		if strings.Contains(got, notWant) {
+			t.Errorf("bootstrap copies %s, which the CLI doesn't trust:\n%s", notWant, got)
+		}
+	}
+}

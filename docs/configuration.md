@@ -141,6 +141,9 @@ values are accepted:
 Any other value is rejected by `cinc config validate`. The leading
 colon matches knife's Ruby-symbol spelling.
 
+`cinc node bootstrap` writes the value into the new node's `client.rb`,
+so the node checks the server the same way `cinc` does.
+
 ### `trusted_certs_dir`
 
 Points `cinc` at a directory of extra CA certificates to trust when it
@@ -175,6 +178,11 @@ every server command stops and tells you so. A certificate file that
 holds nothing `cinc` can parse is skipped without complaint on normal
 commands; `cinc config validate` lists those files so you can clean them
 up.
+
+`cinc node bootstrap` copies the certificates `cinc` trusts from this
+directory to `/etc/cinc/trusted_certs` on the new node and sets
+`trusted_certs_dir` in its `client.rb`, so the node's first cinc-client
+run trusts the server too.
 
 The key name matches knife's `trusted_certs_dir`, so the same
 credentials file serves both tools. It only affects connections to the

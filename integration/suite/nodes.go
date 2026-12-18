@@ -2,6 +2,7 @@ package suite
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -394,7 +395,7 @@ func testNodeSSHSearchMergedAttribute(t *testing.T, _ Target, c *cli) {
 	})
 }
 
-func testNodeBootstrap(t *testing.T, _ Target, c *cli) {
+func testNodeBootstrap(t *testing.T, tgt Target, c *cli) {
 	s := startSSHServer(t, "bootstrap ok\n")
 	name := uniqueName(t, "boot")
 	c.cleanup("node", "delete", name)
@@ -423,6 +424,24 @@ func testNodeBootstrap(t *testing.T, _ Target, c *cli) {
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("bootstrap script missing %q:\n%s", want, script)
+		}
+	}
+	// On a TLS target the CLI trusts the server through the CA the suite put
+	// in ~/.cinc/trusted_certs. The node must trust it too, or its first
+	// cinc-client run fails TLS.
+	if tgt.CACertPath != "" {
+		ca, err := os.ReadFile(tgt.CACertPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"tee '/etc/cinc/trusted_certs/ca.pem'",
+			strings.TrimSpace(string(ca)),
+			"trusted_certs_dir '/etc/cinc/trusted_certs'",
+		} {
+			if !strings.Contains(script, want) {
+				t.Errorf("bootstrap against a TLS server doesn't hand the node its CA, missing %q:\n%s", want, script)
+			}
 		}
 	}
 	// Validatorless bootstrap: the CLI creates the node's client on the

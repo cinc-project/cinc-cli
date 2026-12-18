@@ -23,7 +23,26 @@ type BootstrapOptions struct {
 	Sudo             bool
 	BootstrapURL     string
 	BootstrapVersion string
+	// TrustedCerts are the CA certificates the CLI trusts for the server,
+	// installed in the node's trusted_certs directory so cinc-client trusts
+	// the same server.
+	TrustedCerts []TrustedCert
+	// SSLVerifyMode is the profile's ssl_verify_mode, written to client.rb
+	// when set: :verify_peer or :verify_none.
+	SSLVerifyMode string
 }
+
+// TrustedCert is one CA certificate file to install on the node.
+type TrustedCert struct {
+	// Name is the file name, such as ca.pem.
+	Name string
+	PEM  string
+}
+
+// nodeTrustedCertsDir is where bootstrap installs TrustedCerts, beside the
+// client.rb and client.pem it writes, as knife does with
+// /etc/chef/trusted_certs.
+const nodeTrustedCertsDir = "/etc/cinc/trusted_certs"
 
 // ValidateBootstrapOptions checks the values the bootstrap script embeds,
 // apart from the client key. The command calls it before registering a
@@ -46,6 +65,16 @@ func ValidateBootstrapOptions(opts BootstrapOptions) error {
 	} {
 		if strings.ContainsAny(field.value, "\n\r") {
 			return fmt.Errorf("the %s %q contains a line break (a newline), which bootstrap can't allow: the rest of the value would run as shell commands on the target. %s", field.name, field.value, field.fix)
+		}
+	}
+	switch opts.SSLVerifyMode {
+	case "", ":verify_peer", ":verify_none":
+	default:
+		return fmt.Errorf("ssl_verify_mode is %q, but bootstrap can only pass :verify_peer or :verify_none on to the node. Fix ssl_verify_mode in your profile.", opts.SSLVerifyMode)
+	}
+	for _, cert := range opts.TrustedCerts {
+		if cert.Name == "" || cert.Name == "." || cert.Name == ".." || strings.ContainsAny(cert.Name, "/\\\n\r") {
+			return fmt.Errorf("bootstrap can't copy the trusted certificate %q to the node, because that isn't a plain file name. Rename the file in your trusted_certs_dir.", cert.Name)
 		}
 	}
 	return nil
@@ -132,8 +161,18 @@ func BootstrapCommand(opts BootstrapOptions) (string, error) {
 		prefix + "chmod 0600 /etc/cinc/client.pem",
 		writeClientRB,
 		writeFirstBoot,
-		prefix + "cinc-client -j /etc/cinc/first-boot.json",
 	}
+	if len(opts.TrustedCerts) > 0 {
+		commands = append(commands, prefix+"mkdir -p "+nodeTrustedCertsDir)
+		for _, cert := range opts.TrustedCerts {
+			write, err := writeFileCommand(prefix, nodeTrustedCertsDir+"/"+cert.Name, cert.PEM)
+			if err != nil {
+				return "", err
+			}
+			commands = append(commands, write)
+		}
+	}
+	commands = append(commands, prefix+"cinc-client -j /etc/cinc/first-boot.json")
 	return strings.Join(commands, "\n"), nil
 }
 
@@ -161,8 +200,20 @@ func firstBootJSON(opts BootstrapOptions) ([]byte, error) {
 }
 
 func clientRB(opts BootstrapOptions) string {
-	return fmt.Sprintf("chef_server_url %s\nnode_name %s\nclient_key %s\n",
+	rb := fmt.Sprintf("chef_server_url %s\nnode_name %s\nclient_key %s\n",
 		rubylit.Quote(opts.ServerURL), rubylit.Quote(opts.NodeName), rubylit.Quote("/etc/cinc/client.pem"))
+	if len(opts.TrustedCerts) > 0 {
+		rb += "trusted_certs_dir " + rubylit.Quote(nodeTrustedCertsDir) + "\n"
+	}
+	// ValidateBootstrapOptions allows only these two symbols, so the value
+	// is written as a Ruby symbol as is.
+	switch opts.SSLVerifyMode {
+	case ":verify_peer":
+		rb += "ssl_verify_mode :verify_peer\n"
+	case ":verify_none":
+		rb += "ssl_verify_mode :verify_none\n"
+	}
+	return rb
 }
 
 // heredocDelimiter terminates every file the bootstrap script writes. A line
