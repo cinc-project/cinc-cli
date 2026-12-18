@@ -102,10 +102,11 @@ def canonical(dsl)
   }
 end
 
-# evaluate runs chef-cli's DSL on the Policyfile.rb of fixture name under
-# root. The path is built from the corpus root and the fixture's bare
-# directory name only (File.basename), so it can't point outside root.
-def evaluate(root, name)
+# evaluate runs chef-cli's DSL on source, the text of the Policyfile.rb of
+# fixture name under root. The caller reads the file; the path here only
+# tells chef where the Policyfile lives, for require_relative and for
+# redacting it from error messages.
+def evaluate(root, name, source)
   policyfile_path = File.join(root, File.basename(name), "Policyfile.rb")
   sc = ChefCLI::Policyfile::StorageConfig.new
   # relative_paths_root drives :chef_repo expansion; we override that with the
@@ -113,7 +114,7 @@ def evaluate(root, name)
   # stable. We point use_policyfile at the real file so require_relative works.
   sc.use_policyfile(policyfile_path)
   dsl = CaptureDSL.new(sc, chef_config: nil)
-  dsl.eval_policyfile(File.read(File.join(root, File.basename(name), "Policyfile.rb")))
+  dsl.eval_policyfile(source)
   result = canonical(dsl)
   # Error messages from chef can embed the absolute path of the Policyfile (in
   # syntax-error and raised-exception backtraces). Redact it to a stable token
@@ -149,7 +150,8 @@ end
 # written below is rebuilt from testdata and that bare name.
 names = fixtures.map { |pf| File.basename(File.dirname(pf)) }
 names.each do |name|
-  result = evaluate(testdata, name)
+  source = File.read(File.join(testdata, File.basename(name), "Policyfile.rb"))
+  result = evaluate(testdata, name, source)
   File.write(File.join(testdata, File.basename(name), "expected.json"), JSON.pretty_generate(result) + "\n")
   errs = result["errors"].length
   puts "#{name.ljust(34)} -> expected.json (errors: #{errs})"
