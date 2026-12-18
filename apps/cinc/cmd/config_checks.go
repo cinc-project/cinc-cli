@@ -97,6 +97,9 @@ var profileChecks = []profileCheck{
 			if p.ClientName == "" {
 				return fail("client_name isn't set. Add the name this profile signs requests as, usually your username on the Cinc server")
 			}
+			if p.HasClientNameAndNodeName() {
+				return warn("client_name and node_name are both set. We sign as client_name, but knife refuses a profile with both, so remove node_name if knife uses this file")
+			}
 			return pass()
 		},
 	},

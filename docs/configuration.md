@@ -81,7 +81,7 @@ file it keeps the `~` as you wrote it.
 | Key | Meaning | Required? | Default | Chef-compat equivalent | Related flag / env |
 | --- | --- | --- | --- | --- | --- |
 | `cinc_server_url` | Server URL, including the `/organizations/<org>` segment | Yes (or a Supermarket site) | — | `chef_server_url` | `--server-url` / `--cinc-server-url` |
-| `client_name` | Client/user name requests are signed as | Yes | — | (same key) | `--client-name` |
+| `client_name` | Client/user name requests are signed as | Yes | — | (same key); knife's `node_name` is read when `client_name` isn't set | `--client-name` |
 | `client_key` | Path to the RSA private key (PEM) used to sign requests | Yes | — | (same key) | `--client-key` |
 | `ssl_verify_mode` | TLS verification: `:verify_peer` or `:verify_none` | No | `:verify_peer` | (same key) | `--ssl-verify-mode` |
 | `trusted_certs_dir` | Directory of extra CA certificates (`*.crt`, `*.pem`) to trust | No | `~/.cinc/trusted_certs`, then `~/.chef/trusted_certs`, when present | (same key) | — |
@@ -121,7 +121,13 @@ omit the server URL entirely and set `supermarket_site` instead.
 
 ### `client_name` and `client_key`
 
-`client_name` is the identity the server knows you by; `client_key` is
+`client_name` is the identity the server knows you by. Like knife,
+`cinc` also reads `node_name` as the client name when `client_name`
+isn't set, and a profile written that way keeps `node_name` when `cinc`
+rewrites it. When both are set, `cinc` uses `client_name` and `cinc
+config validate` warns, since knife refuses a profile with both.
+
+`client_key` is
 the path to that identity's RSA private key in PEM form. `cinc` reads
 the key to sign every request; it's never uploaded. A leading `~` in
 the path is expanded to your home directory. If the key file is missing

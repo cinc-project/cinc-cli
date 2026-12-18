@@ -302,3 +302,22 @@ func testMigrationChef19Extras(t *testing.T, tgt Target, c *cli) {
 		t.Errorf("the secrets-provider profile should say why it can't be used: %s", r)
 	}
 }
+
+// testNodeNameProfile uses a profile that names its client with knife's
+// node_name instead of client_name, which chef-config accepts. It works by
+// hand in ~/.cinc/credentials, and a knife file written that way migrates
+// to client_name and works too.
+func testNodeNameProfile(t *testing.T, tgt Target, c *cli) {
+	behAppendProfile(t, c.credentialsPath(), "knife", behWith(c.adminFields(tgt.Org), "client_name", "", "node_name", tgt.Admin))
+	c.run("node", "list", "--profile", "knife")
+
+	b := behBareCLI(c)
+	behChefCredentials(t, b, "")
+	chefPath := filepath.Join(b.home, ".chef", "credentials")
+	writeFile(t, chefPath, strings.Replace(behReadFile(t, chefPath), "client_name =", "node_name =", 1))
+	migrateOnFirstRun(t, b)
+	if written := behReadFile(t, b.credentialsPath()); !strings.Contains(written, fmt.Sprintf("client_name = %q", tgt.Admin)) || strings.Contains(written, "node_name") {
+		t.Errorf("migration should turn node_name into client_name:\n%s", written)
+	}
+	b.run("node", "list")
+}
