@@ -33,6 +33,7 @@ var nodeFamily = family{cases: []testCase{
 	{"nodes/bootstrap", []string{"node bootstrap"}, testNodeBootstrap},
 	{"nodes/bootstrap-host-not-ready", []string{"node bootstrap"}, testNodeBootstrapHostNotReady},
 	{"nodes/bootstrap-retry", []string{"node bootstrap"}, testNodeBootstrapRetry},
+	{"nodes/bootstrap-trust-host", []string{"node bootstrap"}, testNodeBootstrapTrustHost},
 	{"nodes/bootstrap-policy", []string{"node bootstrap"}, testNodeBootstrapPolicy},
 }}
 
@@ -531,6 +532,23 @@ func testNodeBootstrapRetry(t *testing.T, _ Target, c *cli) {
 	}
 	c.run(args...)
 	c.run("client", "show", name)
+}
+
+// testNodeBootstrapTrustHost checks the question asked about a host that
+// known_hosts, which this HOME doesn't even have, can't vouch for. The second
+// bootstrap must not ask again.
+func testNodeBootstrapTrustHost(t *testing.T, _ Target, c *cli) {
+	s := startSSHServer(t, "")
+	args := slices.DeleteFunc(s.sshArgs(), func(a string) bool { return a == "--no-host-key-verify" })
+	first, second := uniqueName(t, "boot"), uniqueName(t, "boot")
+	c.cleanup("client", "delete", first)
+	c.cleanup("client", "delete", second)
+
+	r := c.execTTY(lines("y"), append([]string{"node", "bootstrap", "127.0.0.1", "--node-name", first}, args...)...)
+	if r.exitCode != 0 || !strings.Contains(r.stdout+r.stderr, "Host key:  RSA SHA256:") {
+		t.Fatalf("bootstrap should show the host key and go on after a yes: %s", r)
+	}
+	c.run(append([]string{"node", "bootstrap", "127.0.0.1", "--node-name", second}, args...)...)
 }
 
 func testNodeBootstrapPolicy(t *testing.T, _ Target, c *cli) {

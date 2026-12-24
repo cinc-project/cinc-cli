@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -41,6 +42,9 @@ type SSHOptions struct {
 	Timeout      time.Duration
 	UseAgent     bool
 	VerifyHost   bool
+	// NewKnownHosts treats a missing known_hosts file as an empty one, for a
+	// caller that offers to trust the host (see CommandResult.UnknownHostKey).
+	NewKnownHosts bool
 	// Stdin, when set, is sent to the remote command's standard input. Use
 	// it for anything secret: the command string itself becomes an argument
 	// of the shell sshd starts, readable by every local user on the target
@@ -66,6 +70,9 @@ type CommandResult struct {
 	// Hint explains Reason: why it happens and what to do about it. Error
 	// holds the one-line summary.
 	Hint string `json:"hint,omitempty"`
+	// UnknownHostKey is set with ReasonUnknownHostKey. A caller can show it
+	// to the user, trust it, and run the command again.
+	UnknownHostKey *UnknownHostKey `json:"-"`
 }
 
 // Runner executes a command on a target.
@@ -113,7 +120,11 @@ func (NativeRunner) Run(ctx context.Context, target Target, command string, opts
 	}
 	sshConn, chans, reqs, err := ssh.NewClientConn(conn, host, config.ClientConfig)
 	if err != nil {
-		return failed(result, handshakeError(target.Host, opts.withDefaults(), config.knownHosts, presented, config.offered, err))
+		explained := handshakeError(target.Host, opts.withDefaults(), config.knownHosts, presented, config.offered, err)
+		if explained.Reason == ReasonUnknownHostKey && presented != nil {
+			result.UnknownHostKey = NewUnknownHostKey(config.knownHosts, knownhosts.Normalize(host), presented)
+		}
+		return failed(result, explained)
 	}
 	client := ssh.NewClient(sshConn, chans, reqs)
 	defer func() { _ = client.Close() }()
@@ -185,7 +196,7 @@ func CheckOptions(opts SSHOptions) error {
 			return err
 		}
 	}
-	if _, _, err := hostKeyCallback(opts.VerifyHost); err != nil {
+	if _, _, err := hostKeyCallback(opts); err != nil {
 		return err
 	}
 	return nil
@@ -277,7 +288,7 @@ func clientConfig(opts SSHOptions) (*sshClientConfig, func(), error) {
 		cleanup()
 		return nil, noop, noAuthMethodError(opts)
 	}
-	hostKeyCallback, knownHosts, err := hostKeyCallback(opts.VerifyHost)
+	hostKeyCallback, knownHosts, err := hostKeyCallback(opts)
 	if err != nil {
 		cleanup()
 		return nil, noop, err
@@ -333,6 +344,9 @@ func authMethods(opts SSHOptions) ([]ssh.AuthMethod, []string, func(), error) {
 		methods = append(methods, ssh.PublicKeys(signer))
 		offered = append(offered, "the key in "+expandHome(opts.IdentityFile))
 	}
+	// Every key goes in one method: x/crypto tries only the first method of
+	// each kind, so a second one holding public keys would never be used.
+	var sources []func() ([]ssh.Signer, error)
 	if opts.UseAgent {
 		// Only the first agent that answers is used. Every key an agent holds
 		// costs one authentication attempt, so offering several agents can
@@ -344,10 +358,24 @@ func authMethods(opts SSHOptions) ([]ssh.AuthMethod, []string, func(), error) {
 				continue
 			}
 			conns = append(conns, conn)
-			methods = append(methods, ssh.PublicKeysCallback(agent.NewClient(conn).Signers))
+			sources = append(sources, agent.NewClient(conn).Signers)
 			offered = append(offered, "the keys in your ssh-agent ("+sock+")")
 			break
 		}
+	}
+	// A key the user named is the one to use. Otherwise try the ones ssh
+	// would, after the agent's, as ssh does.
+	if opts.IdentityFile == "" {
+		signers, paths, _ := defaultKeys()
+		if len(signers) > 0 {
+			sources = append(sources, func() ([]ssh.Signer, error) { return signers, nil })
+		}
+		for _, path := range paths {
+			offered = append(offered, "the key in "+path)
+		}
+	}
+	if len(sources) > 0 {
+		methods = append(methods, ssh.PublicKeysCallback(func() ([]ssh.Signer, error) { return gatherSigners(sources) }))
 	}
 	if opts.Password != "" {
 		methods = append(methods, ssh.Password(opts.Password), ssh.KeyboardInteractive(func(_ string, _ string, questions []string, _ []bool) ([]string, error) {
@@ -360,6 +388,66 @@ func authMethods(opts SSHOptions) ([]ssh.AuthMethod, []string, func(), error) {
 		offered = append(offered, "the password from --ssh-password")
 	}
 	return methods, offered, cleanup, nil
+}
+
+// defaultKeyNames are the keys in ~/.ssh that are tried when the user names
+// none, newest kind first.
+var defaultKeyNames = []string{"id_ed25519", "id_ecdsa", "id_rsa"}
+
+// defaultKeys loads the user's default SSH keys and says where each came
+// from. locked lists those we can't use because they need a passphrase; one
+// that is missing or isn't a private key is skipped, since nobody asked for it.
+func defaultKeys() (signers []ssh.Signer, paths, locked []string) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, nil, nil
+	}
+	for _, name := range defaultKeyNames {
+		path := filepath.Join(home, ".ssh", name)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		signer, err := ssh.ParsePrivateKey(data)
+		if _, ok := errors.AsType[*ssh.PassphraseMissingError](err); ok {
+			locked = append(locked, path)
+			continue
+		}
+		if err == nil {
+			signers = append(signers, signer)
+			paths = append(paths, path)
+		}
+	}
+	return signers, paths, locked
+}
+
+// gatherSigners collects the keys from every source, each key once: a key is
+// often both in the agent and in ~/.ssh, and each one offered uses up one of
+// the few attempts sshd allows. A source that fails is skipped while another
+// has keys.
+func gatherSigners(sources []func() ([]ssh.Signer, error)) ([]ssh.Signer, error) {
+	var (
+		all  []ssh.Signer
+		errs []error
+	)
+	seen := map[string]bool{}
+	for _, source := range sources {
+		signers, err := source()
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, signer := range signers {
+			if id := string(signer.PublicKey().Marshal()); !seen[id] {
+				seen[id] = true
+				all = append(all, signer)
+			}
+		}
+	}
+	if len(all) == 0 {
+		return nil, errors.Join(errs...)
+	}
+	return all, nil
 }
 
 // agentSocketCandidates lists agent sockets in the order they should be
@@ -393,8 +481,8 @@ func agentSocketCandidates(explicit string) []string {
 // hostKeyCallback checks host keys against ~/.ssh/known_hosts, or accepts
 // any key when verify is off. It also returns the known_hosts path, for
 // error messages.
-func hostKeyCallback(verify bool) (ssh.HostKeyCallback, string, error) {
-	if !verify {
+func hostKeyCallback(opts SSHOptions) (ssh.HostKeyCallback, string, error) {
+	if !opts.VerifyHost {
 		return ssh.InsecureIgnoreHostKey(), "", nil
 	}
 	home, err := os.UserHomeDir()
@@ -403,6 +491,9 @@ func hostKeyCallback(verify bool) (ssh.HostKeyCallback, string, error) {
 	}
 	path := filepath.Join(home, ".ssh", "known_hosts")
 	callback, err := knownhosts.New(path)
+	if opts.NewKnownHosts && errors.Is(err, fs.ErrNotExist) {
+		callback, err = knownhosts.New()
+	}
 	if err != nil {
 		return nil, "", knownHostsLoadError(path, err)
 	}

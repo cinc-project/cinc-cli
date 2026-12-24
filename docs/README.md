@@ -203,7 +203,7 @@ registers it with your server and does a first run:
 
 ```sh
 cinc node bootstrap web01.example.com --ssh-user ubuntu --node-name web01 \
-  --ssh-identity-file ~/.ssh/id_ed25519 --run-list 'recipe[base]'
+  --run-list 'recipe[base]'
 cinc node status
 ```
 
@@ -212,11 +212,13 @@ For a node managed by a Policyfile, pass `--policy-name` and
 
 Before you run it, check that:
 
-- **`cinc` can log in.** It uses your SSH agent, the key you pass with
-  `--ssh-identity-file`, or `--ssh-password`. Unlike `ssh`, it doesn't try
-  the keys in `~/.ssh` by itself.
-- **The host key is known.** Connect once with `ssh` to add it to
-  `~/.ssh/known_hosts`.
+- **`cinc` can log in.** It tries your SSH agent, then `id_ed25519`,
+  `id_ecdsa` and `id_rsa` in `~/.ssh`. Name another key with
+  `--ssh-identity-file`, or use `--ssh-password`. A key with a passphrase
+  has to be in the agent.
+- **You can recognize the host.** The first time you connect to it, `cinc`
+  shows its host key and asks whether to trust it. In a script there's
+  nobody to ask, so add the key to `~/.ssh/known_hosts` beforehand.
 - **The node is ready.** It needs `curl`, and the SSH user must be able to
   run `sudo` without a password. (Logging in as root? Pass `--sudo=false`.)
 
