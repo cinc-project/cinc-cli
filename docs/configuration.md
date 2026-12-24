@@ -208,7 +208,9 @@ directory; any other relative path is relative to the directory you run
 When the key is unset, `cinc` looks for `~/.cinc/trusted_certs` and uses
 it if it exists. For chef compatibility it falls back to
 `~/.chef/trusted_certs`, which is where `knife ssl fetch` saves
-certificates, so an existing knife setup works as is. If neither
+certificates, so an existing knife setup works as is. `cinc config
+create` also [saves certificates here](#self-signed-certificates) when you
+tell it to trust a server. If neither
 directory exists, only the system certificates are trusted.
 
 A `trusted_certs_dir` you set explicitly must exist: if it doesn't,
@@ -400,6 +402,42 @@ The available flags are:
 | `--client-name` | `client_name` |
 | `--client-key` | `client_key` |
 | `--ssl-verify-mode` | `ssl_verify_mode` |
+
+#### Self-signed certificates
+
+After writing the profile, `config create` connects to the server. If the
+server uses a self-signed certificate, as a new Cinc Server does, it shows
+you who the certificate is for, when it expires and its SHA-256
+fingerprint, and asks whether to trust it.
+
+Before saying yes, compare the fingerprint with the server's own:
+
+```sh
+sudo openssl x509 -noout -fingerprint -sha256 -in <the server's certificate>
+```
+
+If they match, you're talking to your server. If they don't, something
+between you and it is intercepting the connection, and trusting its
+certificate would let it read and change everything you send. That's why
+the default answer is no.
+
+Saying yes saves the certificate in the profile's
+[`trusted_certs_dir`](#trusted_certs_dir), in a file named after the host.
+From then on every command verifies the server against it, and `cinc node
+bootstrap` passes it on to new nodes. `cinc` trusts it for that host and
+port only, unlike a certificate you put in the directory yourself, which
+can vouch for any server. That limit is `cinc`'s own: Cinc Client on a
+node, and knife if it shares the directory, treat it like any other
+trusted certificate. Saying no still saves the profile;
+run `config create` again when you're ready.
+
+- If the server's certificate is replaced, commands stop working until you
+  run `config create` again. It warns you that the certificate changed.
+- If the certificate has expired, is for another host name, or comes from a
+  CA your machine doesn't trust, trusting it isn't offered. `config create`
+  tells you what to fix instead.
+- Without a terminal, in a script or CI, nothing is ever trusted: put the
+  certificate in `trusted_certs_dir` yourself.
 
 In non-interactive mode `--client-name` and `--client-key` are
 required. `config create` writes TOML only; `cinc` never emits Ruby

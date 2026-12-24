@@ -34,6 +34,13 @@ func newConfigCreateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create or update a local credentials profile",
+		Long: `Create or update a local credentials profile, then check that we can reach
+the server it names.
+
+If the server uses a self-signed certificate, as a new Cinc Server does, we
+show you the certificate and ask whether to trust it. Say yes and it's saved in
+your trusted_certs directory, and every command verifies the server against it
+from then on. Without a terminal to ask on, nothing is trusted.`,
 		Example: `Create or update the default credentials profile interactively.
 cinc config create`,
 		Args: cobra.NoArgs,
@@ -52,10 +59,13 @@ cinc config create`,
 			profileName := profileNameForCommand(cmd)
 			profileNameExplicit := false
 			replaceFile := false
+			// One reader for the whole command: it buffers, so a second one
+			// could miss answers the first already read.
+			reader := bufio.NewReader(cmd.InOrStdin())
 
 			if !configureOptionsChanged(cmd) {
 				defaultProfileName := configureProfileNameForCommand(cmd)
-				answers, err := promptConfigure(cmd, configureDefaults{
+				answers, err := promptConfigure(cmd, reader, configureDefaults{
 					ConfigPath:      cfgPath,
 					ProfileName:     defaultProfileName,
 					SupermarketSite: supermarket.DefaultSite,
@@ -150,12 +160,7 @@ cinc config create`,
 			if err != nil {
 				return err
 			}
-			out := cmd.OutOrStdout()
-			fmt.Fprintln(out)
-			fmt.Fprintf(out, "Wrote credentials profile %q to %s\n", profileName, cfgPath)
-			fmt.Fprintln(out)
-			fmt.Fprintln(out, "Cinc CLI is now configured and you're ready to go!")
-			return nil
+			return finishSetup(cmd, reader, cfgPath, profileName)
 		},
 	}
 	// Three spellings of one setting, each with its own variable so
@@ -191,8 +196,7 @@ type configureDefaults struct {
 	ReplaceFile bool
 }
 
-func promptConfigure(cmd *cobra.Command, defaults configureDefaults) (configureDefaults, error) {
-	reader := bufio.NewReader(cmd.InOrStdin())
+func promptConfigure(cmd *cobra.Command, reader *bufio.Reader, defaults configureDefaults) (configureDefaults, error) {
 	out := cmd.OutOrStdout()
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "Let's set up your Cinc credentials — press Enter on any prompt to accept the default.")
@@ -259,12 +263,14 @@ func promptConfigure(cmd *cobra.Command, defaults configureDefaults) (configureD
 	} else {
 		defaults.ChefServerURL = ""
 	}
-	if defaults.SSLVerifyMode == "" {
-		defaults.SSLVerifyMode = ":verify_peer"
-	}
-	defaults.SSLVerifyMode, err = components.PromptWithDefault(reader, out, "SSL verify mode", defaults.SSLVerifyMode)
-	if err != nil {
-		return configureDefaults{}, err
+	// Asked only of a profile that has verification off, so there is a way to
+	// turn it back on. Anyone else is better served by finishSetup, which
+	// offers to trust the server's certificate.
+	if (config.Profile{SSLVerifyMode: defaults.SSLVerifyMode}).SkipsTLSVerify() {
+		defaults.SSLVerifyMode, err = components.PromptWithDefault(reader, out, "SSL verify mode", defaults.SSLVerifyMode)
+		if err != nil {
+			return configureDefaults{}, err
+		}
 	}
 	return defaults, nil
 }

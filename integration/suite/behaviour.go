@@ -1,9 +1,17 @@
 package suite
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,6 +43,8 @@ var cliFamily = family{cases: []testCase{
 	{"cli/trusted-certs-dir-missing", []string{"config validate", "node list"}, testTrustedCertsDirMissing},
 	{"cli/trusted-certs-chef-fallback", []string{"config validate", "node list"}, testTrustedCertsChefFallback},
 	{"cli/tls-untrusted", []string{"config validate", "node list"}, testTLSUntrusted},
+	{"cli/tls-self-signed-trusted-in-setup", []string{"config create", "node list"}, testTLSSelfSignedTrustedInSetup},
+	{"cli/tls-self-signed-declined-in-setup", []string{"config create", "node list"}, testTLSSelfSignedDeclinedInSetup},
 	{"cli/tls-verify-none", []string{"config validate", "node list"}, testTLSVerifyNone},
 	{"cli/tls-verify-none-without-colon", []string{"node list"}, testTLSVerifyNoneWithoutColon},
 	{"cli/client-key-tilde", []string{"config validate", "node list"}, testClientKeyTilde},
@@ -385,6 +395,68 @@ func testTLSUntrusted(t *testing.T, tgt Target, c *cli) {
 	}
 }
 
+// behSelfSignedTarget is tgt reached through a TLS proxy with a self-signed
+// certificate, which is how a newly installed server presents itself.
+// Signatures don't cover the host, so requests pass through unchanged.
+func behSelfSignedTarget(t *testing.T, tgt Target) Target {
+	t.Helper()
+	upstream, err := url.Parse(tgt.ServerURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(upstream)
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM([]byte(behCACertPEM(t, tgt)))
+	proxy.Transport = &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}
+	srv := httptest.NewUnstartedServer(proxy)
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	tgt.ServerURL, tgt.CACertPath = srv.URL, ""
+	return tgt
+}
+
+// testTLSSelfSignedTrustedInSetup sets up a profile for a self-signed server
+// and says yes to its certificate. That is all it takes: the next command
+// verifies the server against the saved certificate.
+func testTLSSelfSignedTrustedInSetup(t *testing.T, tgt Target, c *cli) {
+	tgt = behSelfSignedTarget(t, tgt)
+	b := behBareCLI(c)
+	r := b.execTTY(lines(append(configureAnswers(tgt, "", tgt.KeyPath), "y")...), "config", "create")
+	if r.exitCode != 0 || !strings.Contains(r.stdout, "self-signed") || !strings.Contains(r.stdout, "Fingerprint") ||
+		!strings.Contains(r.stdout, "ready to go") {
+		t.Fatalf("setup should show the certificate, trust it and finish: %s", r)
+	}
+	b.run("node", "list")
+}
+
+// testTLSSelfSignedDeclinedInSetup says no, on a terminal and by having none.
+// The profile is kept, nothing is trusted, and the command that then fails
+// points back at setup.
+func testTLSSelfSignedDeclinedInSetup(t *testing.T, tgt Target, c *cli) {
+	tgt = behSelfSignedTarget(t, tgt)
+	flags := []string{"config", "create", "--server-url", tgt.ServerURL + "/organizations/" + tgt.Org,
+		"--client-name", tgt.Admin, "--client-key", tgt.KeyPath}
+	for what, setup := range map[string]func(*cli) result{
+		"saying no":      func(b *cli) result { return b.execTTY("n\n", flags...) },
+		"no terminal":    func(b *cli) result { return b.exec(runOpts{stdin: "y\n"}, flags...) },
+		"end of input":   func(b *cli) result { return b.execTTY(eot, flags...) },
+		"pressing Enter": func(b *cli) result { return b.execTTY("\n", flags...) },
+	} {
+		b := behBareCLI(c)
+		if r := setup(b); r.exitCode != 0 || strings.Contains(r.stdout, "ready to go") {
+			t.Errorf("%s: setup should save the profile without calling it ready: %s", what, r)
+		}
+		if _, err := os.Stat(filepath.Join(b.home, ".cinc", "trusted_certs")); err == nil {
+			t.Errorf("%s: a certificate was trusted anyway", what)
+		}
+		r := b.fail("node", "list")
+		if line := behStderrLine(t, r); !strings.Contains(line, "self-signed") || !strings.Contains(line, "config create") {
+			t.Errorf("%s: node list should say how to trust the server: %s", what, r)
+		}
+	}
+}
+
 // testTLSVerifyNone turns verification off with ssl_verify_mode =
 // ":verify_none" and trusts nothing: the connection works, every server
 // command warns on stderr that it is unauthenticated, and config validate
@@ -609,7 +681,6 @@ func testConfigCreateInteractive(t *testing.T, tgt Target, c *cli) {
 		tgt.KeyPath,   // Client key path
 		tgt.ServerURL, // Server host
 		tgt.Org,       // Organization
-		"",            // SSL verify mode: accept :verify_peer
 	}, "\n") + "\n"
 	r := c.exec(runOpts{stdin: answers}, "config", "create")
 	if r.exitCode != 0 {
@@ -768,7 +839,6 @@ func testFirstRunConfigure(t *testing.T, tgt Target, c *cli) {
 		tgt.KeyPath,   // Client key path
 		tgt.ServerURL, // Server host
 		tgt.Org,       // Organization
-		"",            // SSL verify mode
 	}, "\n") + "\n"
 	r := b.execTTY(answers, "node", "list")
 	if r.exitCode != 0 {

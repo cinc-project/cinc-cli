@@ -38,10 +38,11 @@ func isCertFileName(name string) bool {
 // certificates they hold to a copy of the system cert pool (an empty pool when
 // the system one is unavailable). Subdirectories and other files are ignored;
 // a certificate file that holds nothing parseable is listed in Skipped rather
-// than failing the load. The returned errors deliberately do not wrap
-// fs.ErrNotExist or fs.ErrPermission, so the command layer never mistakes
-// them for a missing client key.
-func LoadTrustedCerts(dir string) (*TrustedCerts, error) {
+// than failing the load. A certificate setup saved for one server is left out
+// unless serverURL is that server (see savedFor). The returned errors
+// deliberately do not wrap fs.ErrNotExist or fs.ErrPermission, so the command
+// layer never mistakes them for a missing client key.
+func LoadTrustedCerts(dir, serverURL string) (*TrustedCerts, error) {
 	info, err := os.Stat(dir)
 	switch {
 	case os.IsNotExist(err):
@@ -66,6 +67,9 @@ func LoadTrustedCerts(dir string) (*TrustedCerts, error) {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if server, ok := savedFor(data); err == nil && ok && server != serverID(serverURL) {
+			continue
+		}
 		if err != nil || !pool.AppendCertsFromPEM(data) {
 			tc.Skipped = append(tc.Skipped, entry.Name())
 			continue
@@ -89,5 +93,5 @@ func TrustedCertsFor(p config.Profile) (*TrustedCerts, error) {
 	if dir == "" {
 		return nil, nil
 	}
-	return LoadTrustedCerts(dir)
+	return LoadTrustedCerts(dir, p.ServerURL)
 }

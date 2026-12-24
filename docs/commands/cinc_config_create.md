@@ -2,6 +2,16 @@
 
 Create or update a local credentials profile
 
+### Synopsis
+
+Create or update a local credentials profile, then check that we can reach
+the server it names.
+
+If the server uses a self-signed certificate, as a new Cinc Server does, we
+show you the certificate and ask whether to trust it. Say yes and it's saved in
+your trusted_certs directory, and every command verifies the server against it
+from then on. Without a terminal to ask on, nothing is trusted.
+
 ```
 cinc config create [flags]
 ```

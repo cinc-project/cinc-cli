@@ -153,7 +153,7 @@ func TestLoadTrustedCertsReportsLoadedAndSkippedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tc, err := LoadTrustedCerts(dir)
+	tc, err := LoadTrustedCerts(dir, "https://chef.example.com")
 	if err != nil {
 		t.Fatalf("LoadTrustedCerts: %v", err)
 	}
@@ -171,7 +171,7 @@ func TestLoadTrustedCertsReportsLoadedAndSkippedFiles(t *testing.T) {
 func TestLoadTrustedCertsRejectsAFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "certs")
 	writeFile(t, path, "x")
-	if _, err := LoadTrustedCerts(path); err == nil {
+	if _, err := LoadTrustedCerts(path, "https://chef.example.com"); err == nil {
 		t.Fatal("expected an error when trusted_certs_dir is a file")
 	}
 }

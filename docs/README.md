@@ -37,7 +37,8 @@ cinc config create
 
 It prompts for the server URL (including the `/organizations/<org>`
 segment), the client name, and the path to the client's PEM private
-key, then writes `~/.cinc/credentials`. Pass `--profile staging`
+key, then writes `~/.cinc/credentials`. If your server has a self-signed
+certificate, it shows you the certificate and asks whether to trust it. Pass `--profile staging`
 (or any name) to set up additional profiles next to the default. For
 the full credentials reference, see
 [Configuring cinc](configuration.md).
