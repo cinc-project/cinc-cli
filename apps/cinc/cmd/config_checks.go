@@ -191,18 +191,9 @@ var profileChecks = []profileCheck{
 		name:    "Client key file is readable",
 		applies: func(p config.Profile) bool { return p.KeyPath != "" },
 		run: func(_ context.Context, p config.Profile) checkOutcome {
-			data, keyPath, err := p.ReadKey(p.KeyPath)
-			if err != nil {
-				if keyPath == "" {
-					return fail(err.Error())
-				}
-				return fail(keyFileProblem(keyPath, err))
-			}
-			if _, err := cinc.ParseKey(data); err != nil {
-				if keyPath == "" {
-					return fail(fmt.Sprintf("client_key holds key text rather than a path, but it isn't a private key we can use (%v). Paste the whole private key, or point client_key at the .pem file instead", err))
-				}
-				return fail(keyFileProblem(keyPath, err))
+			keyPath, problem := clientKeyProblem(p)
+			if problem != "" {
+				return fail(problem)
 			}
 			if keyPath == "" {
 				return passNote("client_key holds the key itself")
@@ -328,6 +319,25 @@ func runProfileCheck(ctx context.Context, def profileCheck, p config.Profile) ch
 	ctx, cancel := context.WithTimeout(ctx, networkCheckTimeout)
 	defer cancel()
 	return def.run(ctx, p)
+}
+
+// clientKeyProblem says in one line why p's client key can't sign requests, or
+// "" when it can. keyPath is empty when client_key holds the key itself.
+func clientKeyProblem(p config.Profile) (keyPath, problem string) {
+	data, keyPath, err := p.ReadKey(p.KeyPath)
+	if err != nil {
+		if keyPath == "" {
+			return "", err.Error()
+		}
+		return keyPath, keyFileProblem(keyPath, err)
+	}
+	if _, err := cinc.ParseKey(data); err != nil {
+		if keyPath == "" {
+			return "", fmt.Sprintf("client_key holds key text rather than a path, but it isn't a private key we can use (%v). Paste the whole private key, or point client_key at the .pem file instead", err)
+		}
+		return keyPath, keyFileProblem(keyPath, err)
+	}
+	return keyPath, ""
 }
 
 // keyFileProblem says in one line why the client key at path can't be used.

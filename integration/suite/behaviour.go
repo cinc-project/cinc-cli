@@ -51,6 +51,7 @@ var cliFamily = family{cases: []testCase{
 	{"cli/client-key-relative", []string{"config validate", "node list"}, testClientKeyRelative},
 	{"cli/client-key-inline", []string{"config validate", "node list"}, testClientKeyInline},
 	{"cli/config-create-then-use", []string{"config create", "config validate", "node create", "node show"}, testConfigCreateThenUse},
+	{"cli/config-create-key-missing", []string{"config create", "config validate", "node list"}, testConfigCreateKeyMissing},
 	{"cli/config-create-symlinked-file", []string{"config create", "node list"}, testConfigCreateSymlinkedFile},
 	{"cli/config-create-updates-in-place", []string{"config create", "node list"}, testConfigCreateUpdatesInPlace},
 	{"cli/config-create-malformed-file", []string{"config create", "node list"}, testConfigCreateMalformedFile},
@@ -455,6 +456,27 @@ func testTLSSelfSignedDeclinedInSetup(t *testing.T, tgt Target, c *cli) {
 			t.Errorf("%s: node list should say how to trust the server: %s", what, r)
 		}
 	}
+}
+
+// testConfigCreateKeyMissing sets up a profile before its key arrives. Setup
+// says the key is missing instead of calling the profile ready, and once the
+// key is there the saved profile works as it is.
+func testConfigCreateKeyMissing(t *testing.T, tgt Target, c *cli) {
+	b := behBareCLI(c)
+	if tgt.CACertPath != "" {
+		behCopyFile(t, tgt.CACertPath, filepath.Join(b.home, ".cinc", "trusted_certs", "ca.crt"))
+	}
+	key := filepath.Join(b.home, "late.pem")
+	r := b.exec(runOpts{}, "config", "create", "--server-url", tgt.ServerURL+"/organizations/"+tgt.Org,
+		"--client-name", tgt.Admin, "--client-key", key)
+	if r.exitCode != 0 || strings.Contains(r.stdout, "ready to go") || !strings.Contains(r.stderr, "there's no file at "+key) {
+		t.Errorf("setup should say the key is missing, and not that it's ready: %s", r)
+	}
+	b.fail("node", "list")
+
+	behCopyFile(t, tgt.KeyPath, key)
+	b.run("config", "validate")
+	b.run("node", "list")
 }
 
 // testTLSVerifyNone turns verification off with ssl_verify_mode =

@@ -196,6 +196,43 @@ func TestExplainForbidden(t *testing.T) {
 		"missing delete permission", "403", progname.Get()+" node acl show web1", "grant")
 }
 
+// Users and organizations belong to the server, not to an organization, so
+// no organization admin can grant access to them.
+func TestExplainForbiddenServerWide(t *testing.T) {
+	const orgAdminsToo = "admin of the organization can do it too"
+	for _, tc := range []struct {
+		method, path string
+		wants        []string
+		not          string
+	}{
+		{"POST", "/users", []string{"create users", "superuser (pivotal) or a server admin"}, orgAdminsToo},
+		{"GET", "/users", []string{"list users", "superuser (pivotal) or a server admin"}, orgAdminsToo},
+		{"DELETE", "/users/bob", []string{`delete user "bob"`, "superuser (pivotal) or a server admin", "your own"}, orgAdminsToo},
+		{"POST", "/users/bob/keys", []string{"superuser (pivotal) or a server admin"}, orgAdminsToo},
+		{"PUT", "/users/bob/_acl/read", []string{"superuser (pivotal)"}, "or a server admin"},
+		{"POST", "/organizations", []string{"create organizations", "superuser (pivotal)", "On cinc-server-ng, a server admin can do it too"}, orgAdminsToo},
+		{"DELETE", "/organizations/acme", []string{`delete organization "acme"`, "superuser (pivotal)", "On Chef Infra Server and Cinc Server, an " + orgAdminsToo}, "server admin"},
+		{"POST", "/organizations/acme/users", []string{"superuser (pivotal)", progname.Get() + " org invite create"}, "server admin"},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			target, raw := serverError(t, tc.method, tc.path, 403, `{"error":["missing create permission"]}`)
+			msg := explainServer(t, raw, target)
+			wantMentions(t, msg, append(tc.wants, `"tim" isn't allowed to`, "--profile", "missing create permission", "403")...)
+			for _, bad := range []string{"group member add", "Ask an admin of the organization", "acl grant", tc.not} {
+				if strings.Contains(msg, bad) {
+					t.Errorf("message shouldn't say %q:\n%s", bad, msg)
+				}
+			}
+		})
+	}
+}
+
+// Reading an organization is up to its own ACL, so its admins can help.
+func TestExplainForbiddenReadingAnOrg(t *testing.T) {
+	target, raw := serverError(t, "GET", "/organizations/acme", 403, `{"error":["missing read permission"]}`)
+	wantMentions(t, explainServer(t, raw, target), `"tim" isn't allowed to read organization "acme"`, "Ask an admin of the organization")
+}
+
 func TestExplainForbiddenNotAMember(t *testing.T) {
 	target, raw := serverError(t, "GET", "/organizations/acme/nodes", 403,
 		`{"error":["'tim' not associated with organization 'acme'"]}`)

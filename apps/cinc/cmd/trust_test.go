@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"log"
 	"math/big"
@@ -53,8 +54,53 @@ func runSetup(t *testing.T, tty bool, stdin string, args ...string) (stdout, std
 	return out.String(), errOut.String()
 }
 
-func setupFlags(serverURL string) []string {
-	return []string{"--server-url", serverURL + "/organizations/acme", "--client-name", "tim", "--client-key", "/keys/tim.pem"}
+func setupFlags(t *testing.T, serverURL string) []string {
+	t.Helper()
+	return setupFlagsWithKey(serverURL, writeTestKey(t))
+}
+
+func setupFlagsWithKey(serverURL, key string) []string {
+	return []string{"--server-url", serverURL + "/organizations/acme", "--client-name", "tim", "--client-key", key}
+}
+
+// TestSetupIsNotReadyWithoutAKey: every request is signed, so a profile whose
+// key is missing or isn't a key fails on the first command. It is still
+// saved, since the key may only be on its way.
+func TestSetupIsNotReadyWithoutAKey(t *testing.T) {
+	notAKey := filepath.Join(t.TempDir(), "notes.pem")
+	if err := os.WriteFile(notAKey, []byte("not a key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "tim.pem")
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	for name, tc := range map[string]struct{ key, want string }{
+		"missing":    {missing, "there's no file at " + missing},
+		"not a key":  {notAKey, "we can't use " + notAKey},
+		"inline key": {"-----BEGIN RSA PRIVATE KEY-----", "client_key holds key text"},
+	} {
+		for _, tty := range []bool{true, false} {
+			for _, extra := range [][]string{nil, {"--ssl-verify-mode", "verify_none"}} {
+				t.Run(fmt.Sprintf("%s/tty=%v/%v", name, tty, extra), func(t *testing.T) {
+					home := t.TempDir()
+					t.Setenv("HOME", home)
+					out, stderr := runSetup(t, tty, "", append(setupFlagsWithKey(srv.URL, tc.key), extra...)...)
+					if strings.Contains(out+stderr, "ready to go") {
+						t.Errorf("setup says it's ready without a key:\n%s", out)
+					}
+					wantAllIn(t, out, "Wrote credentials profile")
+					told := stderr
+					if tty {
+						told = out
+					}
+					wantAllIn(t, told, "Your profile is saved", tc.want, "cinc config validate")
+					if _, err := os.Stat(filepath.Join(home, ".cinc", "credentials")); err != nil {
+						t.Errorf("the profile should be saved: %v", err)
+					}
+				})
+			}
+		}
+	}
 }
 
 func savedCerts(t *testing.T, home string) []string {
@@ -79,13 +125,13 @@ func TestSetupTrustsASelfSignedServerWhenTold(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	srv := selfSignedServer(t)
-	out, _ := runSetup(t, true, "y\n", setupFlags(srv.URL)...)
+	out, _ := runSetup(t, true, "y\n", setupFlags(t, srv.URL)...)
 	wantAllIn(t, out, "self-signed", "Fingerprint", "intercepting", "openssl x509", "[y/N]", "ready to go")
 	if files := savedCerts(t, home); len(files) != 1 {
 		t.Fatalf("trusted_certs holds %v, want one certificate", files)
 	}
 	// Nothing left to ask the second time.
-	out, _ = runSetup(t, true, "", setupFlags(srv.URL)...)
+	out, _ = runSetup(t, true, "", setupFlags(t, srv.URL)...)
 	if strings.Contains(out, "self-signed") || !strings.Contains(out, "ready to go") {
 		t.Errorf("setup asked again about a trusted server:\n%s", out)
 	}
@@ -96,7 +142,7 @@ func TestSetupDoesNotTrustWithoutAYes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
-			out, _ := runSetup(t, true, answer, setupFlags(selfSignedServer(t).URL)...)
+			out, _ := runSetup(t, true, answer, setupFlags(t, selfSignedServer(t).URL)...)
 			if files := savedCerts(t, home); len(files) != 0 {
 				t.Errorf("answering %q saved %v", answer, files)
 			}
@@ -114,7 +160,7 @@ func TestSetupDoesNotTrustWithoutAYes(t *testing.T) {
 func TestSetupNeverTrustsWithoutATerminal(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	out, stderr := runSetup(t, false, "y\n", setupFlags(selfSignedServer(t).URL)...)
+	out, stderr := runSetup(t, false, "y\n", setupFlags(t, selfSignedServer(t).URL)...)
 	if files := savedCerts(t, home); len(files) != 0 {
 		t.Errorf("a script saved %v without anyone agreeing", files)
 	}
@@ -143,7 +189,7 @@ func TestSetupWarnsWhenATrustedCertificateChanged(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	srv := selfSignedServer(t)
-	runSetup(t, true, "y\n", setupFlags(srv.URL)...)
+	runSetup(t, true, "y\n", setupFlags(t, srv.URL)...)
 	files := savedCerts(t, home)
 	if len(files) != 1 {
 		t.Fatal(files)
@@ -152,7 +198,7 @@ func TestSetupWarnsWhenATrustedCertificateChanged(t *testing.T) {
 	if err := os.WriteFile(files[0], []byte(otherCertPEM(t)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, _ := runSetup(t, true, "n\n", setupFlags(srv.URL)...)
+	out, _ := runSetup(t, true, "n\n", setupFlags(t, srv.URL)...)
 	wantAllIn(t, out, "WARNING", "isn't the one you trusted")
 }
 
@@ -160,7 +206,7 @@ func TestSetupSaysWhenTheServerIsUnreachable(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	srv := selfSignedServer(t)
 	srv.Close()
-	out, _ := runSetup(t, true, "", setupFlags(srv.URL)...)
+	out, _ := runSetup(t, true, "", setupFlags(t, srv.URL)...)
 	wantAllIn(t, out, "Wrote credentials profile", "couldn't connect")
 	if strings.Contains(out, "ready to go") {
 		t.Errorf("setup says it's ready with a server that's down:\n%s", out)
@@ -170,7 +216,7 @@ func TestSetupSaysWhenTheServerIsUnreachable(t *testing.T) {
 func TestSetupSkipsTheCheckWhenVerificationIsOff(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	out, _ := runSetup(t, true, "", append(setupFlags(selfSignedServer(t).URL), "--ssl-verify-mode", "verify_none")...)
+	out, _ := runSetup(t, true, "", append(setupFlags(t, selfSignedServer(t).URL), "--ssl-verify-mode", "verify_none")...)
 	if strings.Contains(out, "Fingerprint") {
 		t.Errorf("asked to trust a certificate the profile doesn't check:\n%s", out)
 	}

@@ -24,8 +24,9 @@ var checkServer = client.CheckServer
 const setupCheckTimeout = 5 * time.Second
 
 // finishSetup reports the profile setup wrote and checks that its server can
-// be reached, offering to trust a self-signed certificate. A server we can't
-// reach or don't trust isn't a failure: the profile is written either way.
+// be reached, offering to trust a self-signed certificate, and that its client
+// key can sign requests. A profile that doesn't work yet isn't a failure: it
+// is written either way.
 func finishSetup(cmd *cobra.Command, reader *bufio.Reader, cfgPath, profileName string) error {
 	out := cmd.OutOrStdout()
 	fmt.Fprintln(out)
@@ -46,6 +47,15 @@ func finishSetup(cmd *cobra.Command, reader *bufio.Reader, cfgPath, profileName 
 	if err != nil {
 		return err
 	}
+	// Reaching the server says nothing about the key, since setup's request
+	// isn't signed. The key may only be on its way, so this isn't a failure.
+	if p.KeyPath != "" {
+		if _, problem := clientKeyProblem(p); problem != "" {
+			fmt.Fprintf(setupMessages(cmd), "Your profile is saved, but it won't work until its client key does: %s.\nThen run `%s config validate` to check it.\n",
+				problem, progname.Get())
+			ready = false
+		}
+	}
 	if ready {
 		fmt.Fprintln(out, "Cinc CLI is now configured and you're ready to go!")
 	}
@@ -65,11 +75,7 @@ func connectForSetup(cmd *cobra.Command, reader *bufio.Reader, p config.Profile)
 
 	again := fmt.Sprintf("`%s config create`", progname.Get())
 	untrusted, problem := client.InspectUntrusted(p, err)
-	// A script's output is its own, so what we have to say goes to stderr.
-	out := cmd.ErrOrStderr()
-	if stdinIsTTY() {
-		out = cmd.OutOrStdout()
-	}
+	out := setupMessages(cmd)
 	switch {
 	case problem != nil:
 		fmt.Fprintf(out, "Your profile is saved, but it won't work yet: %v.\n", problem)
@@ -100,6 +106,15 @@ func connectForSetup(cmd *cobra.Command, reader *bufio.Reader, p config.Profile)
 	}
 	fmt.Fprintf(out, "Trusted, and we can connect. The certificate is in %s.\n\n", untrusted.Path)
 	return true, nil
+}
+
+// setupMessages is where setup says what is wrong with a profile. A script's
+// output is its own, so what we have to say to it goes to stderr.
+func setupMessages(cmd *cobra.Command) io.Writer {
+	if stdinIsTTY() {
+		return cmd.OutOrStdout()
+	}
+	return cmd.ErrOrStderr()
 }
 
 func checkServerForSetup(cmd *cobra.Command, p config.Profile) error {

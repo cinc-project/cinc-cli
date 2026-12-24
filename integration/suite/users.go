@@ -427,8 +427,14 @@ func testUserNonAdminForbidden(t *testing.T, _ Target, c *cli) {
 
 	ghost := uniqueName(t, "user")
 	c.cleanup("user", "delete", ghost)
-	wantForbidden(t, c.fail(append([]string{"user", "create", ghost,
-		"--email", ghost + "@example.test", "--display-name", "Nope", "--password", "pw-123456"}, as...)...))
+	refused := c.fail(append([]string{"user", "create", ghost,
+		"--email", ghost + "@example.test", "--display-name", "Nope", "--password", "pw-123456"}, as...)...)
+	wantForbidden(t, refused)
+	// No organization admin can help with a user, so don't point at one.
+	wantFailure(t, refused, "the server's superuser (pivotal) or a server admin")
+	if strings.Contains(refused.stderr, "Ask an admin of the organization") {
+		t.Errorf("sends the user to an organization admin: %s", refused)
+	}
 
 	file := writeJSON(t, cinc.User{DisplayName: "Hijacked", Email: victim.name + "@example.test"})
 	wantForbidden(t, c.fail(append([]string{"user", "edit", victim.name, "--file", file}, as...)...))
