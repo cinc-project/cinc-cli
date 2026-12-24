@@ -8,7 +8,10 @@ name: Dependabot auto-merge
 #   - Repository setting "Allow auto-merge" enabled.
 #   - Branch protection on `main` with the test checks marked required.
 
-on: pull_request_target
+# Not pull_request_target: GitHub refuses to run it on public repositories by
+# default. A Dependabot pull_request run gets a read-only token unless the
+# workflow asks for more, as `permissions` does below.
+on: pull_request
 
 permissions:
   pull-requests: write
@@ -17,7 +20,11 @@ permissions:
 jobs:
   auto-merge:
     name: Auto-merge non-major Dependabot PRs
-    if: github.actor == 'dependabot[bot]'
+    # The PR's author as well as the actor: if anyone else pushes to a
+    # Dependabot branch, or Dependabot acts on someone else's PR, do nothing.
+    if: >-
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
       - name: Read Dependabot metadata
