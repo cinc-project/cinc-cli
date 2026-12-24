@@ -249,6 +249,39 @@ func TestInspectUntrustedIgnoresAnotherPortsCertificate(t *testing.T) {
 	}
 }
 
+// The prompt promises trust for one server. A self-signed certificate is
+// usually a CA too, so without that limit its key could vouch for any server.
+func TestTrustedCertificateCannotVouchForAnotherServer(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cert := makeCert(t, certOpts{})
+	trusted := trustProfile(certServer(t, cert, notFound).URL)
+	u, _ := InspectUntrusted(trusted, CheckServer(context.Background(), trusted))
+	if u == nil {
+		t.Fatal("no certificate offered")
+	}
+	if err := u.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckServer(context.Background(), trusted); err != nil {
+		t.Fatalf("the trusted server itself: %v", err)
+	}
+
+	other := trustProfile(certServer(t, makeCert(t, certOpts{signer: &cert, leaf: true}), notFound).URL)
+	if err := CheckServer(context.Background(), other); err == nil {
+		t.Error("a certificate trusted for one server vouched for another")
+	}
+	if tc, err := TrustedCertsFor(other); err != nil || len(tc.Loaded)+len(tc.Skipped) != 0 {
+		t.Errorf("TrustedCertsFor(other) = %+v, %v; want the file left out, not reported as broken", tc, err)
+	}
+
+	// A CA the user put there themselves still covers every server.
+	writePEM(t, filepath.Join(home, ".cinc", "trusted_certs", "company-ca.crt"), cert)
+	if err := CheckServer(context.Background(), other); err != nil {
+		t.Errorf("a CA added by hand should cover every server: %v", err)
+	}
+}
+
 func TestCertFileName(t *testing.T) {
 	for raw, want := range map[string]string{
 		"https://chef.example.com":      "chef.example.com.crt",

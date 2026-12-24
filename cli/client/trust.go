@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -66,6 +67,8 @@ type UntrustedCert struct {
 	Cert *x509.Certificate
 	// Path is where Save writes it.
 	Path string
+	// server is the host and port the certificate is trusted for.
+	server string
 	// Changed is set when the profile already trusts a different certificate
 	// for this server. The server may have a new one, or something else may
 	// be answering for it.
@@ -79,8 +82,8 @@ func (u *UntrustedCert) Fingerprint() string {
 	return strings.ToUpper(strings.ReplaceAll(fmt.Sprintf("% x", sum), " ", ":"))
 }
 
-// Save trusts the certificate, by writing it to the profile's trusted_certs
-// directory.
+// Save trusts the certificate for its server alone, by writing it to the
+// profile's trusted_certs directory.
 func (u *UntrustedCert) Save() error {
 	if err := u.save(); err != nil {
 		return fmt.Errorf("we couldn't save the certificate to %s: %w. Check that you can write to that directory, then try again", u.Path, err)
@@ -100,7 +103,10 @@ func (u *UntrustedCert) save() error {
 		return err
 	}
 	defer func() { _ = os.Remove(f.Name()) }()
-	err = pem.Encode(f, &pem.Block{Type: "CERTIFICATE", Bytes: u.Cert.Raw})
+	_, err = fmt.Fprintf(f, "%s%s\n", savedForPrefix, u.server)
+	if err == nil {
+		err = pem.Encode(f, &pem.Block{Type: "CERTIFICATE", Bytes: u.Cert.Raw})
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -108,6 +114,36 @@ func (u *UntrustedCert) save() error {
 		return err
 	}
 	return os.Rename(f.Name(), u.Path)
+}
+
+// savedForPrefix starts the first line of a certificate Save wrote, and the
+// server's host and port follow. PEM readers skip text before the certificate.
+//
+// Everything in trusted_certs is otherwise a CA for every server, and a
+// self-signed certificate is usually marked as one, so its key could vouch
+// for servers the user was never asked about. cinc-client and knife don't
+// know this line and treat the file like any other.
+const savedForPrefix = "# Trusted by cinc only for "
+
+// savedFor returns the server a certificate file was saved for, or false for a
+// file the user put there, which applies to every server.
+func savedFor(data []byte) (server string, ok bool) {
+	line, _, _ := strings.Cut(string(data), "\n")
+	server, ok = strings.CutPrefix(line, savedForPrefix)
+	return strings.TrimSpace(server), ok
+}
+
+// serverID is a server URL's host and port, in one spelling.
+func serverID(serverURL string) string {
+	u, err := url.Parse(serverURL)
+	if err != nil {
+		return ""
+	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
 }
 
 // InspectUntrusted looks into an error CheckServer returned for p. When the
@@ -158,7 +194,7 @@ func InspectUntrusted(p config.Profile, err error) (*UntrustedCert, error) {
 		return nil, fmt.Errorf("the certificate of %s can't be used to verify it, even if we trust it: %w", server.Host, verr)
 	}
 
-	u := &UntrustedCert{Host: host, Cert: leaf, Path: filepath.Join(dir, certFileName(server))}
+	u := &UntrustedCert{Host: host, Cert: leaf, Path: filepath.Join(dir, certFileName(server)), server: serverID(p.ServerURL)}
 	u.Changed = trustsAnother(u)
 	return u, nil
 }

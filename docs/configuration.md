@@ -424,7 +424,11 @@ the default answer is no.
 Saying yes saves the certificate in the profile's
 [`trusted_certs_dir`](#trusted_certs_dir), in a file named after the host.
 From then on every command verifies the server against it, and `cinc node
-bootstrap` passes it on to new nodes. Saying no still saves the profile;
+bootstrap` passes it on to new nodes. `cinc` trusts it for that host and
+port only, unlike a certificate you put in the directory yourself, which
+can vouch for any server. That limit is `cinc`'s own: Cinc Client on a
+node, and knife if it shares the directory, treat it like any other
+trusted certificate. Saying no still saves the profile;
 run `config create` again when you're ready.
 
 - If the server's certificate is replaced, commands stop working until you
