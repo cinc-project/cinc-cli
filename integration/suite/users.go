@@ -42,6 +42,8 @@ var userFamily = family{cases: []testCase{
 	{"users/delete-pivotal-declined", []string{"user delete", "user list"}, testUserDeletePivotalDeclined},
 	{"users/delete-member", []string{"user delete", "org member list"}, testUserDeleteMember},
 	{"users/delete-invited", []string{"user delete", "org invite list"}, testUserDeleteInvited},
+	{"users/server-admin", []string{"server-admin add", "server-admin list", "server-admin remove"}, testServerAdmin},
+	{"users/server-admin-superuser-only", []string{"server-admin add", "server-admin list", "server-admin remove"}, testServerAdminSuperuserOnly},
 }}
 
 // testUser is a user a case created, with the private key it signs as.
@@ -500,4 +502,51 @@ func testUserDeleteInvited(t *testing.T, _ Target, c *cli) {
 	if inv, ok := findInvite(c, u.name); ok {
 		t.Errorf("org invite list still includes deleted user %s: %+v", u.name, inv)
 	}
+}
+
+// testServerAdmin makes a user a server admin, checks what that lets them
+// do, and takes it away again.
+func testServerAdmin(t *testing.T, _ Target, c *cli) {
+	u := createUser(c)
+	as := actAs(c, u)
+	list := func() []string {
+		var names []string
+		c.json(&names, "server-admin", "list")
+		return names
+	}
+	wantForbidden(t, c.fail(append([]string{"user", "list"}, as...)...))
+
+	wantEqual(t, "add", c.run("server-admin", "add", u.name), fmt.Sprintf("Made %q a server admin\n", u.name))
+	wantEqual(t, "add again", c.run("server-admin", "add", u.name), fmt.Sprintf("%q is already a server admin\n", u.name))
+	if !slices.Contains(list(), u.name) {
+		t.Errorf("server-admin list is missing %s after adding it", u.name)
+	}
+	c.run(append([]string{"user", "list"}, as...)...)
+
+	wantEqual(t, "remove", c.run("server-admin", "remove", u.name), fmt.Sprintf("%q is no longer a server admin\n", u.name))
+	if slices.Contains(list(), u.name) {
+		t.Errorf("server-admin list still has %s after removing it", u.name)
+	}
+	wantForbidden(t, c.fail(append([]string{"user", "list"}, as...)...))
+
+	wantFailure(t, c.fail("server-admin", "remove", u.name), "isn't a server admin")
+	wantFailure(t, c.fail("server-admin", "add", uniqueName(t, "user")), "there's no user")
+}
+
+// testServerAdminSuperuserOnly: an ordinary user, and even a server admin,
+// may not see or change who the server admins are.
+func testServerAdminSuperuserOnly(t *testing.T, _ Target, c *cli) {
+	u := createUser(c)
+	as := actAs(c, u)
+	check := func() {
+		t.Helper()
+		for _, args := range [][]string{{"list"}, {"add", u.name}, {"remove", u.name}} {
+			r := c.fail(append(append([]string{"server-admin"}, args...), as...)...)
+			wantForbidden(t, r)
+			wantFailure(t, r, "superuser")
+		}
+	}
+	check()
+	c.run("server-admin", "add", u.name)
+	check()
 }
