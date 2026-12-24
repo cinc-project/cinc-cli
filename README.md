@@ -55,6 +55,29 @@ internal architecture are described in [`docs/dev/`](docs/dev/).
 
 ## Install
 
+Each [release](https://github.com/cinc-project/cinc-cli/releases) has a
+binary for Linux and macOS. This installs the latest one:
+
+```sh
+VERSION=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/cinc-project/cinc-cli/releases/latest | sed 's|.*/||')
+NAME=cinc_${VERSION}_linux_amd64   # or linux_arm64, darwin_arm64, darwin_amd64
+BASE=https://github.com/cinc-project/cinc-cli/releases/download/$VERSION
+curl -fLO "$BASE/$NAME.tar.gz"
+curl -fLO "$BASE/SHA256SUMS"
+sha256sum -c --ignore-missing SHA256SUMS   # on macOS: shasum -a 256 -c --ignore-missing SHA256SUMS
+tar -xzf "$NAME.tar.gz"
+sudo mkdir -p /usr/local/bin
+sudo install "$NAME/cinc" /usr/local/bin/cinc
+cinc version
+```
+
+No server yet? The [cinc-server-ng install
+guide](https://github.com/cinc-project/cinc-server-ng/blob/main/docs/INSTALL.md)
+goes from a fresh Linux machine to a server, a user, this CLI and a first
+managed node.
+
+### Build from source
+
 Requires Go 1.27 or newer.
 
 ```sh
