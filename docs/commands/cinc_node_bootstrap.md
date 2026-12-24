@@ -2,6 +2,20 @@
 
 Bootstrap a node with Cinc Client over SSH
 
+### Synopsis
+
+Install Cinc Client on a host over SSH, register the host with the Cinc Server
+as a node, and run Cinc Client once.
+
+To log in, we use your SSH agent, the key in --ssh-identity-file, or
+--ssh-password. Keys in ~/.ssh aren't tried by themselves. The host must be in
+your known_hosts file already, needs curl, and has to let the SSH user run sudo
+without a password.
+
+If it fails after registering the node, run "cinc client delete <node-name>"
+before trying again. Cinc Client isn't scheduled to run again: set that up in a
+cookbook, for example with the chef_client_systemd_timer resource.
+
 ```
 cinc node bootstrap [target] [flags]
 ```

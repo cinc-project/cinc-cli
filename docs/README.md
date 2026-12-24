@@ -9,21 +9,8 @@ actually use `cinc` day-to-day.
 
 Three steps to your first successful command:
 
-**1. Install the binary.** Tagged releases ship prebuilt Linux and
-macOS archives at <https://github.com/cinc-project/cinc-cli/releases>.
-Download the archive for your platform, extract it, and drop
-`cinc` somewhere on your `PATH`:
-
-```sh
-curl -fsSL -o cinc.tar.gz \
-  https://github.com/cinc-project/cinc-cli/releases/latest/download/cinc_linux_amd64.tar.gz
-tar -xzf cinc.tar.gz
-sudo install cinc_*/cinc /usr/local/bin/cinc
-cinc version
-```
-
-If you have a Go toolchain handy, `make build` (or `make install`)
-from a checkout works too.
+**1. Install the binary.** Follow [Install](../README.md#install) in the
+project README, which has commands for Linux and macOS.
 
 **2. Point cinc at your server.** Already have a Chef
 `~/.chef/credentials`? See [Migrating from Chef](migrating-from-chef.md).
@@ -52,7 +39,9 @@ cinc node list           # list nodes on the configured server
 ```
 
 If `validate` reports a problem, `cinc config create` will let
-you fix it. From here, every other command follows the same
+you fix it. (`Cannot find org` means you're connected, but the
+organization in your server URL doesn't exist yet: create it with
+`cinc org create`.) From here, every other command follows the same
 noun-verb grammar described below.
 
 ## Where to find what
@@ -85,9 +74,13 @@ noun-verb grammar described below.
   - [`cinc group`](commands/cinc_group.md): ACL groups
     (`create`, `delete`, `edit`, `list`, `member add`, `member remove`, `show`)
   - [`cinc node`](commands/cinc_node.md): nodes
-    (`bootstrap`, `delete`, `list`, `show`, `ssh`)
+    (`bootstrap`, `create`, `delete`, `edit`, `list`, `policy-set`,
+    `run-list`, `show`, `ssh`, `status`, `tag`)
+  - [`cinc org`](commands/cinc_org.md): organizations, their members and
+    invitations (`create`, `delete`, `edit`, `list`, `show`, `member`, `invite`)
   - [`cinc policy`](commands/cinc_policy.md): Policyfile policies
-    (`clean`, `create`, `delete`, `diff`, `list`, `show`)
+    (`clean`, `create`, `delete`, `diff`, `export`, `install`, `list`,
+    `push`, `show`)
   - [`cinc policy-group`](commands/cinc_policy-group.md): policy groups
     (`delete`, `list`, `show`)
   - [`cinc role`](commands/cinc_role.md): roles
@@ -202,6 +195,41 @@ cinc client list
 cinc cookbook list
 cinc databag list
 ```
+
+### Bootstrapping a node
+
+`cinc node bootstrap` installs Cinc Client on a machine over SSH,
+registers it with your server and does a first run:
+
+```sh
+cinc node bootstrap web01.example.com --ssh-user ubuntu --node-name web01 \
+  --ssh-identity-file ~/.ssh/id_ed25519 --run-list 'recipe[base]'
+cinc node status
+```
+
+For a node managed by a Policyfile, pass `--policy-name` and
+`--policy-group` in place of `--run-list`.
+
+Before you run it, check that:
+
+- **`cinc` can log in.** It uses your SSH agent, the key you pass with
+  `--ssh-identity-file`, or `--ssh-password`. Unlike `ssh`, it doesn't try
+  the keys in `~/.ssh` by itself.
+- **The host key is known.** Connect once with `ssh` to add it to
+  `~/.ssh/known_hosts`.
+- **The node is ready.** It needs `curl`, and the SSH user must be able to
+  run `sudo` without a password. (Logging in as root? Pass `--sudo=false`.)
+
+It prints nothing until it's done. If it fails, it has usually already
+registered the node, so run `cinc client delete web01` before you try
+again.
+
+Bootstrap runs Cinc Client once and doesn't schedule it. To keep the node
+up to date, put a
+[`chef_client_systemd_timer`](https://docs.chef.io/resources/chef_client_systemd_timer/)
+resource in a cookbook it runs. The
+[cinc-server-ng guide](https://github.com/cinc-project/cinc-server-ng/blob/main/docs/INSTALL.md#6-manage-the-node)
+has a complete example.
 
 ### Provisioning a new client identity
 

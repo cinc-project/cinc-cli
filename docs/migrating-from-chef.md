@@ -173,6 +173,8 @@ every noun. Most knife commands map naturally:
 | `knife data bag create secrets` | `cinc databag create secrets` |
 | `knife cookbook upload nginx` | `cinc cookbook upload nginx` |
 | `knife supermarket share my_cookbook` | `cinc supermarket share my_cookbook` |
+| `knife bootstrap web01 -U ubuntu -N web01` | `cinc node bootstrap web01 --ssh-user ubuntu --node-name web01` ([what it needs](README.md#bootstrapping-a-node)) |
+| `knife ssh 'role:web' uptime` | `cinc node ssh 'role:web' uptime --ssh-user ubuntu` |
 | `knife ssl fetch` | `cinc config create` (offers to trust a self-signed certificate) |
 | `knife ssl check` | `cinc config validate` (validates config and pings the server) |
 
