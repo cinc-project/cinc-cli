@@ -34,6 +34,7 @@ var nodeFamily = family{cases: []testCase{
 	{"nodes/bootstrap-host-not-ready", []string{"node bootstrap"}, testNodeBootstrapHostNotReady},
 	{"nodes/bootstrap-retry", []string{"node bootstrap"}, testNodeBootstrapRetry},
 	{"nodes/bootstrap-trust-host", []string{"node bootstrap"}, testNodeBootstrapTrustHost},
+	{"nodes/bootstrap-progress", []string{"node bootstrap"}, testNodeBootstrapProgress},
 	{"nodes/bootstrap-policy", []string{"node bootstrap"}, testNodeBootstrapPolicy},
 }}
 
@@ -549,6 +550,24 @@ func testNodeBootstrapTrustHost(t *testing.T, _ Target, c *cli) {
 		t.Fatalf("bootstrap should show the host key and go on after a yes: %s", r)
 	}
 	c.run(append([]string{"node", "bootstrap", "127.0.0.1", "--node-name", second}, args...)...)
+}
+
+// testNodeBootstrapProgress checks that the host's steps show up on stderr,
+// and the rest of its output only with --verbose.
+func testNodeBootstrapProgress(t *testing.T, _ Target, c *cli) {
+	s := startSSHServer(t, "cinc-bootstrap: Installing Cinc Client\nUnpacking\n")
+	for _, verbose := range []bool{false, true} {
+		name := uniqueName(t, "boot")
+		c.cleanup("client", "delete", name)
+		r := c.exec(runOpts{}, append([]string{"node", "bootstrap", "127.0.0.1", "--node-name", name,
+			fmt.Sprintf("--verbose=%t", verbose)}, s.sshArgs()...)...)
+		if r.exitCode != 0 || !strings.Contains(r.stderr, "127.0.0.1: Installing Cinc Client\n") {
+			t.Errorf("bootstrap should report the step: %s", r)
+		}
+		if strings.Contains(r.stderr, "Unpacking") != verbose {
+			t.Errorf("host output shown = %t, want %t: %s", !verbose, verbose, r)
+		}
+	}
 }
 
 func testNodeBootstrapPolicy(t *testing.T, _ Target, c *cli) {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"iter"
 	"maps"
 	"os"
@@ -266,6 +267,7 @@ type nodeBootstrapFlags struct {
 	bootstrapVersion string
 	bootstrapURL     string
 	interval         time.Duration
+	verbose          bool
 	dryRun           bool
 }
 
@@ -291,6 +293,9 @@ password.
 
 We check all of that before changing anything, and if the install fails we remove
 the client we registered, so you can run the same command again.
+
+We say what each step is as it starts. Pass --verbose to follow everything the
+host prints, including the first Cinc Client run.
 
 With --interval, a systemd timer keeps running Cinc Client after that first
 run. A cookbook that uses the chef_client_systemd_timer resource takes the timer
@@ -369,6 +374,7 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]
 				}
 				// Most bootstraps that fail do so because of the host, so find
 				// out before the server knows anything about this one.
+				fmt.Fprintf(cmd.ErrOrStderr(), "%s: Connecting\n", remote.SanitizeLine(target))
 				result, err := runOnNewHost(cmd, reader, target, remote.BootstrapCheck(flags.sudo), bootstrapSSHOptions(flags))
 				if err != nil {
 					return err
@@ -401,6 +407,7 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]
 			// stdin; see remote.BootstrapExec.
 			sshOpts := bootstrapSSHOptions(flags)
 			sshOpts.Stdin = []byte(bootstrapCommand)
+			sshOpts.OnOutput = bootstrapProgress(cmd.ErrOrStderr(), target, flags.verbose)
 			result, err := runOnNewHost(cmd, reader, target, remote.BootstrapExec, sshOpts)
 			if err != nil {
 				return err
@@ -429,6 +436,7 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]
 	cmd.Flags().StringVar(&flags.bootstrapVersion, "bootstrap-version", "", "Cinc Client version to install")
 	cmd.Flags().StringVar(&flags.bootstrapURL, "bootstrap-url", remote.DefaultBootstrapURL, "Cinc install script URL")
 	cmd.Flags().DurationVar(&flags.interval, "interval", 0, "keep running Cinc Client this often, such as 30m, with a systemd timer (default: run it once)")
+	cmd.Flags().BoolVarP(&flags.verbose, "verbose", "v", false, "show everything the host prints, not just each step")
 	cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "print the bootstrap script without creating a client or connecting")
 	return cmd
 }
@@ -487,6 +495,21 @@ func shortDuration(d time.Duration) string {
 		s = strings.TrimSuffix(s, "0m")
 	}
 	return s
+}
+
+// bootstrapProgress reports the bootstrap script's steps on out as they
+// start, or with verbose everything the host prints. A run takes from half a
+// minute to as long as the first run-list needs.
+func bootstrapProgress(out io.Writer, target string, verbose bool) func(line string) {
+	host := remote.SanitizeLine(target)
+	return func(line string) {
+		if step, ok := remote.BootstrapStep(line); ok {
+			line = step
+		} else if !verbose {
+			return
+		}
+		fmt.Fprintf(out, "%s: %s\n", host, remote.SanitizeLine(line))
+	}
 }
 
 // bootstrapTrustedCerts reads the certificates the CLI trusts for this

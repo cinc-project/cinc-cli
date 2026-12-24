@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -50,6 +51,10 @@ type SSHOptions struct {
 	// of the shell sshd starts, readable by every local user on the target
 	// through ps or /proc/<pid>/cmdline for as long as the command runs.
 	Stdin []byte
+	// OnOutput, when set, gets each line the command prints, on stdout or
+	// stderr, as it arrives. Calls never overlap for one host. The line is
+	// as the host sent it: see SanitizeLine before printing it.
+	OnOutput func(line string)
 }
 
 // CommandResult is the result of one command on one host.
@@ -140,10 +145,18 @@ func (NativeRunner) Run(ctx context.Context, target Target, command string, opts
 	var stdout, stderr bytes.Buffer
 	session.Stdout = &stdout
 	session.Stderr = &stderr
+	flush := func() {}
+	if opts.OnOutput != nil {
+		var outLines, errLines *lineWriter
+		outLines, errLines, flush = outputWriters(opts.OnOutput)
+		session.Stdout = io.MultiWriter(&stdout, outLines)
+		session.Stderr = io.MultiWriter(&stderr, errLines)
+	}
 	if opts.Stdin != nil {
 		session.Stdin = bytes.NewReader(opts.Stdin)
 	}
 	err = session.Run(command)
+	flush()
 	result.Stdout = stdout.String()
 	result.Stderr = stderr.String()
 	if err == nil {

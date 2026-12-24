@@ -17,6 +17,9 @@ password.
 We check all of that before changing anything, and if the install fails we remove
 the client we registered, so you can run the same command again.
 
+We say what each step is as it starts. Pass --verbose to follow everything the
+host prints, including the first Cinc Client run.
+
 With --interval, a systemd timer keeps running Cinc Client after that first
 run. A cookbook that uses the chef_client_systemd_timer resource takes the timer
 over. Without --interval, Cinc Client doesn't run again until something starts
@@ -69,6 +72,7 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]
       --ssh-timeout duration              SSH connection timeout (default 30s)
       --ssh-user string                   SSH user
       --sudo[=true|false]                 run bootstrap commands through sudo (default true)
+  -v, --verbose[=true|false]              show everything the host prints, not just each step
 ```
 
 ### Options inherited from parent commands
