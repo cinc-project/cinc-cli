@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"slices"
-
 	cinc "github.com/cinc-project/cinc-api"
 	"github.com/spf13/cobra"
 )
@@ -19,7 +17,7 @@ func newNodeTagCmd() *cobra.Command {
 		get:   (*cinc.Node).Tags,
 		change: map[string]func(*cinc.Node, []string){
 			"add":    func(n *cinc.Node, tags []string) { n.AddTags(tags...) },
-			"remove": removeNodeTags,
+			"remove": func(n *cinc.Node, tags []string) { n.RemoveTags(tags...) },
 			"set":    (*cinc.Node).SetTags,
 		},
 		shorts: map[string]string{
@@ -43,18 +41,4 @@ cinc node tag list web01`,
 		same:      "Node %q already has those tags, so there's nothing to change: %s\n",
 		sameEmpty: "Node %q has no tags, so there's nothing to change\n",
 	})
-}
-
-// removeNodeTags drops tags from n, leaving n untouched when it has none of
-// them. RemoveTags would otherwise create an empty normal.tags on a node that
-// had no tags, which Nodes.Modify sees as a change and saves with a
-// full-node PUT. Nodes have no optimistic locking, so that needless save
-// could overwrite a concurrent chef-client run. See
-// https://github.com/cinc-project/cinc-api/issues/170.
-func removeNodeTags(n *cinc.Node, tags []string) {
-	current := n.Tags()
-	if !slices.ContainsFunc(tags, func(t string) bool { return slices.Contains(current, t) }) {
-		return
-	}
-	n.RemoveTags(tags...)
 }
