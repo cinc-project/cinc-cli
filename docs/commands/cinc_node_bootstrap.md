@@ -12,8 +12,8 @@ To log in, we use your SSH agent, the key in --ssh-identity-file, or
 your known_hosts file already, needs curl, and has to let the SSH user run sudo
 without a password.
 
-If it fails after registering the node, run "cinc client delete <node-name>"
-before trying again. Cinc Client isn't scheduled to run again: set that up in a
+We check all of that before changing anything, and if the install fails we remove
+the client we registered, so you can run the same command again. Cinc Client isn't scheduled to run again: set that up in a
 cookbook, for example with the chef_client_systemd_timer resource.
 
 ```

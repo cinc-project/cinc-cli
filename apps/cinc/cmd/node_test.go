@@ -637,10 +637,10 @@ func TestNodeBootstrapCreatesClientAndRunsRemoteCommand(t *testing.T) {
 	if strings.Contains(clientBody, `"create_key":true`) {
 		t.Fatalf("client create body asks the server for a key, so the node's generated key would not match: %s", clientBody)
 	}
-	if len(runner.calls) != 1 {
-		t.Fatalf("runner calls = %+v", runner.calls)
+	if len(runner.calls) != 2 {
+		t.Fatalf("want the check, then the script; runner calls = %+v", runner.calls)
 	}
-	call := runner.calls[0]
+	call := runner.calls[1]
 	if call.target.Host != "web01.example.test" || call.opts.User != "ubuntu" || call.opts.VerifyHost {
 		t.Fatalf("runner call = %+v", call)
 	}
