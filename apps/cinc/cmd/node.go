@@ -265,6 +265,7 @@ type nodeBootstrapFlags struct {
 	sudo             bool
 	bootstrapVersion string
 	bootstrapURL     string
+	interval         time.Duration
 	dryRun           bool
 }
 
@@ -289,13 +290,20 @@ already. The host needs curl, and has to let the SSH user run sudo without a
 password.
 
 We check all of that before changing anything, and if the install fails we remove
-the client we registered, so you can run the same command again. Cinc Client isn't scheduled to run again: set that up in a
-cookbook, for example with the chef_client_systemd_timer resource.`,
+the client we registered, so you can run the same command again.
+
+With --interval, a systemd timer keeps running Cinc Client after that first
+run. A cookbook that uses the chef_client_systemd_timer resource takes the timer
+over. Without --interval, Cinc Client doesn't run again until something starts
+it.`,
 		Example: `Bootstrap a host with a first-run run-list.
 cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]'
 
 Bootstrap a host managed by a Policyfile policy group.
-cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --policy-group prod`,
+cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --policy-group prod
+
+Bootstrap a host and keep running Cinc Client on it every half hour.
+cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]' --interval 30m`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Resolved up front, before anything with a side effect: bootstrap
@@ -344,6 +352,7 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --pol
 				BootstrapVersion: flags.bootstrapVersion,
 				TrustedCerts:     trustedCerts,
 				SSLVerifyMode:    profile.SSLVerifyMode,
+				Interval:         flags.interval,
 			}
 			// Everything that can be checked is checked before the client is
 			// created, so most failures have nothing to clean up.
@@ -404,6 +413,9 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --pol
 				return printer.New(cmd.OutOrStdout(), format).Value(result)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Bootstrapped node %q on %s\n", flags.nodeName, target)
+			if flags.interval != 0 {
+				fmt.Fprintf(cmd.OutOrStdout(), "Cinc Client will run there every %s\n", shortDuration(flags.interval))
+			}
 			return nil
 		},
 	}
@@ -416,6 +428,7 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --pol
 	cmd.Flags().BoolVar(&flags.sudo, "sudo", true, "run bootstrap commands through sudo")
 	cmd.Flags().StringVar(&flags.bootstrapVersion, "bootstrap-version", "", "Cinc Client version to install")
 	cmd.Flags().StringVar(&flags.bootstrapURL, "bootstrap-url", remote.DefaultBootstrapURL, "Cinc install script URL")
+	cmd.Flags().DurationVar(&flags.interval, "interval", 0, "keep running Cinc Client this often, such as 30m, with a systemd timer (default: run it once)")
 	cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "print the bootstrap script without creating a client or connecting")
 	return cmd
 }
@@ -461,6 +474,19 @@ same fingerprint on the host, for example from its console:
 		return result, err
 	}
 	return nodeRemoteRunner.Run(cmd.Context(), remote.Target{Host: target}, command, opts), nil
+}
+
+// shortDuration writes d without the zero units Duration.String adds: 30m
+// rather than 30m0s.
+func shortDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
 
 // bootstrapTrustedCerts reads the certificates the CLI trusts for this

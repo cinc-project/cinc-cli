@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/cinc-project/cinc-cli/cli/progname"
 	"github.com/cinc-project/cinc-cli/cli/rubylit"
@@ -30,6 +31,9 @@ type BootstrapOptions struct {
 	// SSLVerifyMode is the profile's ssl_verify_mode, written to client.rb
 	// when set: :verify_peer or :verify_none.
 	SSLVerifyMode string
+	// Interval, when set, is how often a systemd timer runs Cinc Client after
+	// the first run.
+	Interval time.Duration
 }
 
 // TrustedCert is one CA certificate file to install on the node.
@@ -71,6 +75,9 @@ func ValidateBootstrapOptions(opts BootstrapOptions) error {
 	case "", ":verify_peer", ":verify_none":
 	default:
 		return fmt.Errorf("ssl_verify_mode is %q, but bootstrap can only pass :verify_peer or :verify_none on to the node. Fix ssl_verify_mode in your profile.", opts.SSLVerifyMode)
+	}
+	if opts.Interval != 0 && opts.Interval < time.Minute {
+		return fmt.Errorf("--interval %s is too short: Cinc Client can run once a minute at most. Every half hour is usual: --interval 30m.", opts.Interval)
 	}
 	for _, cert := range opts.TrustedCerts {
 		if cert.Name == "" || cert.Name == "." || cert.Name == ".." || strings.ContainsAny(cert.Name, "/\\\n\r") {
@@ -136,8 +143,11 @@ func BootstrapCommand(opts BootstrapOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	commands := []string{
-		"set -e",
+	commands := []string{"set -e"}
+	if opts.Interval != 0 {
+		commands = append(commands, needsSystemd)
+	}
+	commands = append(commands,
 		// The installer is downloaded to a file and then run, rather than
 		// piped into a shell. A pipeline reports only the exit status of its
 		// last command, so `curl ... | bash` hides a failed download from
@@ -150,18 +160,18 @@ func BootstrapCommand(opts BootstrapOptions) (string, error) {
 		// that host and its TLS chain, as with any Chef/Cinc bootstrap.
 		`CINC_INSTALLER="$(mktemp)"`,
 		`trap 'rm -f "$CINC_INSTALLER"' EXIT`,
-		"curl -fsSL " + shellQuote(opts.BootstrapURL) + ` -o "$CINC_INSTALLER"`,
-		prefix + `bash "$CINC_INSTALLER"` + installArgs,
-		prefix + "mkdir -p /etc/cinc",
+		"curl -fsSL "+shellQuote(opts.BootstrapURL)+` -o "$CINC_INSTALLER"`,
+		prefix+`bash "$CINC_INSTALLER"`+installArgs,
+		prefix+"mkdir -p /etc/cinc",
 		// Create the private key 0600 *before* writing, so it is never
 		// world-readable on the target (tee would otherwise create it with the
 		// remote umask, typically 0644, until the chmod ran).
-		prefix + "install -m 0600 /dev/null /etc/cinc/client.pem",
+		prefix+"install -m 0600 /dev/null /etc/cinc/client.pem",
 		writeKey,
-		prefix + "chmod 0600 /etc/cinc/client.pem",
+		prefix+"chmod 0600 /etc/cinc/client.pem",
 		writeClientRB,
 		writeFirstBoot,
-	}
+	)
 	if len(opts.TrustedCerts) > 0 {
 		commands = append(commands, prefix+"mkdir -p "+nodeTrustedCertsDir)
 		for _, cert := range opts.TrustedCerts {
@@ -173,6 +183,13 @@ func BootstrapCommand(opts BootstrapOptions) (string, error) {
 		}
 	}
 	commands = append(commands, prefix+"cinc-client -j /etc/cinc/first-boot.json")
+	if opts.Interval != 0 {
+		schedule, err := scheduleCommands(prefix, opts.Interval)
+		if err != nil {
+			return "", err
+		}
+		commands = append(commands, schedule...)
+	}
 	return strings.Join(commands, "\n"), nil
 }
 
