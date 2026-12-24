@@ -392,7 +392,7 @@ func TestConfigureInteractiveUpdatesExistingProfile(t *testing.T) {
 	//   client key path         (Enter -> keep existing)
 	//   chef server host        (Enter -> keep existing)
 	//   chef server org         (Enter -> keep existing)
-	//   ssl verify mode         (Enter -> keep existing)
+	//   ssl verify mode         (Enter -> keep :verify_none)
 	root.SetIn(strings.NewReader("\n2\n2\n\n\n\n\n\n\n"))
 	root.SetArgs([]string{"config", "create", "--config", cfgPath})
 
@@ -746,11 +746,11 @@ func TestConfigureInteractiveAcceptsServerURLAtHostPrompt(t *testing.T) {
 			root := newRootCmd()
 			var out bytes.Buffer
 			root.SetOut(&out)
-			// location, profile, supermarket, client name, key, host, org,
-			// ssl. A private Supermarket keeps the profile out of the
+			// location, profile, supermarket, client name, key, host, org.
+			// A private Supermarket keeps the profile out of the
 			// public-Supermarket rename, which is not what this tests.
 			root.SetIn(strings.NewReader(strings.Join([]string{
-				cfgPath, "lab", "https://supermarket.example.test", "tim", "/keys/tim.pem", tc.host, tc.org, "",
+				cfgPath, "lab", "https://supermarket.example.test", "tim", "/keys/tim.pem", tc.host, tc.org,
 			}, "\n") + "\n"))
 			root.SetArgs([]string{"config", "create"})
 			if err := root.Execute(); err != nil {

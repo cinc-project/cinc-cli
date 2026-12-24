@@ -49,13 +49,9 @@ func New(p config.Profile) (*cinc.Client, error) {
 		return nil, fmt.Errorf("client: %s: %w", keyPath, err)
 	}
 
-	var cincOpts []cinc.Option
-	trusted, err := TrustedCertsFor(p)
+	cincOpts, err := trustOptions(p)
 	if err != nil {
 		return nil, err
-	}
-	if trusted != nil && len(trusted.Loaded) > 0 {
-		cincOpts = append(cincOpts, cinc.WithRootCAs(trusted.Pool))
 	}
 	if p.SkipsTLSVerify() {
 		cincOpts = append(cincOpts, cinc.WithSkipTLSVerify(true))
@@ -74,4 +70,17 @@ func New(p config.Profile) (*cinc.Client, error) {
 		return nil, fmt.Errorf("client: %w", err)
 	}
 	return c, nil
+}
+
+// trustOptions makes a client trust the certificates p does beyond the
+// system's own.
+func trustOptions(p config.Profile) ([]cinc.Option, error) {
+	trusted, err := TrustedCertsFor(p)
+	if err != nil {
+		return nil, err
+	}
+	if trusted == nil || len(trusted.Loaded) == 0 {
+		return nil, nil
+	}
+	return []cinc.Option{cinc.WithRootCAs(trusted.Pool)}, nil
 }

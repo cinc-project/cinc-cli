@@ -173,6 +173,7 @@ every noun. Most knife commands map naturally:
 | `knife data bag create secrets` | `cinc databag create secrets` |
 | `knife cookbook upload nginx` | `cinc cookbook upload nginx` |
 | `knife supermarket share my_cookbook` | `cinc supermarket share my_cookbook` |
+| `knife ssl fetch` | `cinc config create` (offers to trust a self-signed certificate) |
 | `knife ssl check` | `cinc config validate` (validates config and pings the server) |
 
 This is **not a 1:1 translation, nor a definitive list**: the grammar

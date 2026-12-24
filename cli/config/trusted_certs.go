@@ -53,6 +53,22 @@ func (p Profile) ResolveTrustedCertsDir() (dir string, explicit bool, err error)
 	return "", false, nil
 }
 
+// TrustedCertsSaveDir returns the directory a newly trusted certificate goes
+// in: the one this profile already reads, or ~/.cinc/trusted_certs, which may
+// not exist yet. Saving to ~/.cinc/trusted_certs while the profile reads
+// ~/.chef/trusted_certs would hide every certificate in the latter.
+func (p Profile) TrustedCertsSaveDir() (string, error) {
+	dir, _, err := p.ResolveTrustedCertsDir()
+	if err != nil || dir != "" {
+		return dir, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, defaultTrustedCertsDirs[0]), nil
+}
+
 // ExpandHome expands a leading "~" or "~/" to the user's home directory and
 // returns any other path unchanged. Every path the credentials file holds
 // (client_key, supermarket_key, secret_file, trusted_certs_dir) goes through

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -539,7 +540,8 @@ func runConfigurePrompt(cmd *cobra.Command, cincPath string, out io.Writer) (suc
 // realRunFirstRunConfigure delegates to the same prompt + write
 // machinery `cinc config create` uses, so the on-disk result matches.
 func realRunFirstRunConfigure(cmd *cobra.Command, cincPath string) error {
-	answers, err := promptConfigure(cmd, configureDefaults{
+	reader := bufio.NewReader(cmd.InOrStdin())
+	answers, err := promptConfigure(cmd, reader, configureDefaults{
 		ConfigPath:      cincPath,
 		ProfileName:     "default",
 		SupermarketSite: supermarket.DefaultSite,
@@ -592,12 +594,7 @@ func realRunFirstRunConfigure(cmd *cobra.Command, cincPath string) error {
 	if err != nil {
 		return err
 	}
-	out := cmd.OutOrStdout()
-	fmt.Fprintln(out)
-	fmt.Fprintf(out, "Wrote credentials profile %q to %s\n", answers.ProfileName, answers.ConfigPath)
-	fmt.Fprintln(out)
-	fmt.Fprintln(out, "Cinc CLI is now configured and you're ready to go!")
-	return nil
+	return finishSetup(cmd, reader, answers.ConfigPath, answers.ProfileName)
 }
 
 // missingCredentialsError explains why a server command can't run before

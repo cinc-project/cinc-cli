@@ -32,7 +32,6 @@ func configureAnswers(tgt Target, location, key string) []string {
 		key,           // Client key path
 		tgt.ServerURL, // Server host
 		tgt.Org,       // Organization
-		"",            // SSL verify mode
 	}
 }
 

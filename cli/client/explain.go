@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/url"
 	"strings"
+
+	"github.com/cinc-project/cinc-cli/cli/progname"
 )
 
 // explainedError is a transport error rewritten as a sentence for the user.
@@ -56,6 +58,10 @@ func Explain(err error) error {
 		return &explainedError{err: err, msg: fmt.Sprintf(
 			"we couldn't verify the TLS certificate of %s (%v). A Supermarket's certificate has to be signed by a CA your system trusts",
 			host, certErr.Err)}
+	case errors.As(err, &certErr) && len(certErr.UnverifiedCertificates) > 0 && isSelfSigned(certErr.UnverifiedCertificates[0]):
+		return &explainedError{err: err, msg: fmt.Sprintf(
+			"we couldn't verify the TLS certificate of %s, because it's self-signed and you haven't trusted it. Run `%s config create` to look at the certificate and trust it, or put a copy from the server in ~/.cinc/trusted_certs (or the trusted_certs_dir your profile sets)",
+			host, progname.Get())}
 	case errors.As(err, &certErr):
 		return &explainedError{err: err, msg: fmt.Sprintf(
 			"we couldn't verify the TLS certificate of %s (%v). If the server uses an internal or self-signed CA, put that CA's certificate in ~/.cinc/trusted_certs, or point trusted_certs_dir in your profile at a directory that has it",
