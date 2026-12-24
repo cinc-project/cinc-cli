@@ -56,7 +56,37 @@ internal architecture are described in [`docs/dev/`](docs/dev/).
 ## Install
 
 Each [release](https://github.com/cinc-project/cinc-cli/releases) has a
-binary for Linux and macOS. This installs the latest one:
+binary for Linux and macOS, and `.deb` and `.rpm` packages for Linux.
+
+### Linux packages
+
+This installs the latest `.deb` on Debian or Ubuntu:
+
+```sh
+VERSION=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/cinc-project/cinc-cli/releases/latest | sed 's|.*/||')
+FILE=cinc_${VERSION}_linux_amd64.deb   # or linux_arm64.deb
+BASE=https://github.com/cinc-project/cinc-cli/releases/download/$VERSION
+curl -fLO "$BASE/$FILE"
+curl -fLO "$BASE/SHA256SUMS"
+sha256sum -c --ignore-missing SHA256SUMS
+sudo apt install "./$FILE"
+cinc version
+```
+
+On Red Hat, Rocky, Fedora and similar, set `FILE` to the `.rpm` instead and
+install it with `sudo dnf install "./$FILE"`.
+
+The package is called `cinc-cli`, because `cinc` is the Cinc Client package.
+You can have both. You can't have Cinc Workstation as well, since it has its own
+`cinc` command: `apt` offers to remove Workstation, and `dnf` refuses.
+Workstation 26 already includes this CLI, as `cinc-ng`.
+
+If you installed the binary to `/usr/local/bin` before, delete it, or your shell
+may keep running that one.
+
+### Binary for Linux or macOS
+
+This installs the latest binary:
 
 ```sh
 VERSION=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/cinc-project/cinc-cli/releases/latest | sed 's|.*/||')
@@ -108,7 +138,8 @@ the Linux AMD64 binary without installing Go:
     cinc version
 ```
 
-Release archives are built by `make dist` and include `SHA256SUMS`.
+Release archives and packages are built by `make dist`, along with their
+`SHA256SUMS`.
 
 ## Configure
 

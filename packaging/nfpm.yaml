@@ -1,0 +1,64 @@
+# Builds the .deb and .rpm packages. `make dist` runs it once per format and
+# architecture, setting PKG_VERSION, PKG_ARCH, PKG_BINARY and PKG_COMPLETIONS.
+#
+# The package can't be called cinc: that is the Cinc Client package, and one
+# would replace the other. It installs nothing Cinc Client does, so both fit on
+# one machine.
+name: cinc-cli
+arch: ${PKG_ARCH}
+platform: linux
+version: ${PKG_VERSION}
+section: admin
+priority: optional
+maintainer: Cinc Project <https://github.com/cinc-project/cinc-cli>
+vendor: Cinc Project
+homepage: https://github.com/cinc-project/cinc-cli
+license: Apache-2.0
+description: |
+  Command-line client for Cinc and Chef servers
+  Manages nodes, cookbooks, policies, data bags, users and organizations on
+  Cinc Server, cinc-server-ng or Chef Infra Server. It installs the cinc
+  command, a single binary with no dependencies.
+
+# Cinc Workstation links its own, different program to /usr/bin/cinc with
+# ln -sf, which would silently replace this one.
+conflicts:
+  - cinc-workstation
+
+contents:
+  - src: ${PKG_BINARY}
+    dst: /usr/bin/cinc
+    expand: true
+    file_info:
+      mode: 0755
+  - src: ${PKG_COMPLETIONS}/cinc.bash
+    dst: /usr/share/bash-completion/completions/cinc
+    expand: true
+    file_info:
+      mode: 0644
+  - src: ${PKG_COMPLETIONS}/cinc.fish
+    dst: /usr/share/fish/vendor_completions.d/cinc.fish
+    expand: true
+    file_info:
+      mode: 0644
+  # Debian's zsh reads vendor completions from its own directory.
+  - src: ${PKG_COMPLETIONS}/cinc.zsh
+    dst: /usr/share/zsh/vendor-completions/_cinc
+    expand: true
+    packager: deb
+    file_info:
+      mode: 0644
+  - src: ${PKG_COMPLETIONS}/cinc.zsh
+    dst: /usr/share/zsh/site-functions/_cinc
+    expand: true
+    packager: rpm
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/doc/cinc-cli/copyright
+    file_info:
+      mode: 0644
+  - src: NOTICE
+    dst: /usr/share/doc/cinc-cli/NOTICE
+    file_info:
+      mode: 0644

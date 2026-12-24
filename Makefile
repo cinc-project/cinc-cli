@@ -5,11 +5,16 @@ CMD_PKG     := ./apps/cinc
 LDFLAGS_PKG := github.com/cinc-project/cinc-cli/apps/cinc/cmd
 DIST_DIR    ?= dist
 PLATFORMS   := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
+NFPM        ?= go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
 
 # Build metadata — override on the command line if needed.
 VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT     ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 BUILD_DATE ?= $(shell date -u +%Y-%m-%d)
+
+# Package versions must start with a digit: v1.2.3 becomes 1.2.3, and anything
+# that is not a release tag (dev, a bare commit) sorts below every release.
+PKG_VERSION = $(if $(filter v0% v1% v2% v3% v4% v5% v6% v7% v8% v9%,$(VERSION)),$(VERSION:v%=%),0.0.0-$(VERSION))
 
 LDFLAGS := -X $(LDFLAGS_PKG).version=$(VERSION) \
            -X $(LDFLAGS_PKG).commit=$(COMMIT) \
@@ -23,20 +28,30 @@ all: build
 build:
 	go build -ldflags "$(LDFLAGS)" -o $(BINARY) $(CMD_PKG)
 
-## dist: build release archives for Linux and macOS
+## dist: build release archives for Linux and macOS, and .deb and .rpm packages for Linux
 dist:
 	rm -rf $(DIST_DIR)
-	mkdir -p $(DIST_DIR)
-	for platform in $(PLATFORMS); do \
+	mkdir -p $(DIST_DIR)/completions
+	for shell in bash zsh fish; do \
+		go run $(CMD_PKG) completion $$shell > "$(DIST_DIR)/completions/cinc.$$shell" || exit 1; \
+	done
+	set -e; for platform in $(PLATFORMS); do \
 		goos=$${platform%/*}; \
 		goarch=$${platform#*/}; \
 		name="$(BINARY)_$(VERSION)_$${goos}_$${goarch}"; \
 		mkdir -p "$(DIST_DIR)/$$name"; \
 		CGO_ENABLED=0 GOOS=$$goos GOARCH=$$goarch go build -trimpath -ldflags "$(LDFLAGS) -s -w" -o "$(DIST_DIR)/$$name/$(BINARY)" $(CMD_PKG); \
 		tar -C "$(DIST_DIR)" -czf "$(DIST_DIR)/$$name.tar.gz" "$$name"; \
+		if [ "$$goos" = linux ]; then \
+			for format in deb rpm; do \
+				PKG_VERSION="$(PKG_VERSION)" PKG_ARCH=$$goarch PKG_BINARY="$(DIST_DIR)/$$name/$(BINARY)" PKG_COMPLETIONS="$(DIST_DIR)/completions" \
+					$(NFPM) package --config packaging/nfpm.yaml --packager $$format --target "$(DIST_DIR)/$$name.$$format"; \
+			done; \
+		fi; \
 		rm -rf "$(DIST_DIR)/$$name"; \
 	done
-	cd "$(DIST_DIR)" && shasum -a 256 *.tar.gz > SHA256SUMS
+	rm -rf "$(DIST_DIR)/completions"
+	cd "$(DIST_DIR)" && shasum -a 256 *.tar.gz *.deb *.rpm > SHA256SUMS
 
 ## install: install cinc into the Go bin directory
 # Stripped (-s -w) and trimpathed to match the release `dist` build: a
