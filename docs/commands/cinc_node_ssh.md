@@ -32,7 +32,7 @@ cinc node ssh 'web01 web02' uptime --ssh-user ubuntu --skip-search
       --skip-search[=true|false]          skip Cinc Server search and treat search query as a space-separated host list
       --ssh-agent[=true|false]            use SSH agent authentication (default true)
       --ssh-agent-socket string           SSH agent socket path
-      --ssh-identity-file string          SSH identity file
+      --ssh-identity-file string          SSH private key to log in with (default: your SSH agent, then ~/.ssh/id_ed25519, id_ecdsa and id_rsa)
       --ssh-password string               SSH password
       --ssh-port int                      SSH port (default 22)
       --ssh-timeout duration              SSH connection timeout (default 30s)

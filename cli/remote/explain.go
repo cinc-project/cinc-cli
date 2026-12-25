@@ -103,13 +103,17 @@ func noAuthMethodError(opts SSHOptions) *Error {
 		}
 		agent = fmt.Sprintf("We couldn't reach one at %s. Check that it's running and holds your key (`ssh-add -l` lists them).", expandHome(sock))
 	}
+	keys := "There's none in ~/.ssh under a usual name (" + strings.Join(defaultKeyNames, ", ") + "). Name yours:"
+	if _, _, locked := defaultKeys(); len(locked) > 0 {
+		keys = fmt.Sprintf("Yours, %s, is protected by a passphrase, which we can't ask for. Load it into your agent with `ssh-add %s`, or name another key:", locked[0], QuoteArg(locked[0]))
+	}
 	return &Error{
 		Reason:  ReasonConfig,
 		Summary: fmt.Sprintf("we have no way to log in as %q over SSH", opts.User),
 		Hint: fmt.Sprintf(`%s can log in with any of these:
   - an SSH agent holding your key. %s
-  - a private key file: --ssh-identity-file ~/.ssh/id_ed25519
-  - a password: --ssh-password`, progname.Get(), agent),
+  - a private key file. %s --ssh-identity-file ~/.ssh/my_key
+  - a password: --ssh-password`, progname.Get(), agent, keys),
 	}
 }
 

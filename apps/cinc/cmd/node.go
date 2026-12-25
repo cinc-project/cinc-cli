@@ -281,10 +281,12 @@ func newNodeBootstrapCmd() *cobra.Command {
 		Long: `Install Cinc Client on a host over SSH, register the host with the Cinc Server
 as a node, and run Cinc Client once.
 
-To log in, we use your SSH agent, the key in --ssh-identity-file, or
---ssh-password. Keys in ~/.ssh aren't tried by themselves. The host must be in
-your known_hosts file already, needs curl, and has to let the SSH user run sudo
-without a password.
+To log in, we use the key in --ssh-identity-file if you name one, and otherwise
+your SSH agent and the usual keys in ~/.ssh (id_ed25519, id_ecdsa, id_rsa), or
+--ssh-password. If the host isn't in your known_hosts file, we show you its key
+and ask whether to trust it; without a terminal to ask on, it has to be there
+already. The host needs curl, and has to let the SSH user run sudo without a
+password.
 
 We check all of that before changing anything, and if the install fails we remove
 the client we registered, so you can run the same command again. Cinc Client isn't scheduled to run again: set that up in a
@@ -304,7 +306,9 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --pol
 				return err
 			}
 			target := argAt(args, 0)
-			if err := promptNodeBootstrap(cmd, &target, &flags); err != nil {
+			// Shared by every prompt, so none loses input another has read.
+			reader := bufio.NewReader(cmd.InOrStdin())
+			if err := promptNodeBootstrap(cmd, reader, &target, &flags); err != nil {
 				return err
 			}
 			if flags.nodeName == "" {
@@ -348,7 +352,7 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --pol
 				return err
 			}
 			if !flags.dryRun {
-				if err := remote.CheckOptions(remoteOptions(flags.nodeSSHFlags)); err != nil {
+				if err := remote.CheckOptions(bootstrapSSHOptions(flags)); err != nil {
 					return err
 				}
 				if c, err = resolveClient(cmd); err != nil {
@@ -356,7 +360,10 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --pol
 				}
 				// Most bootstraps that fail do so because of the host, so find
 				// out before the server knows anything about this one.
-				result := nodeRemoteRunner.Run(cmd.Context(), remote.Target{Host: target}, remote.BootstrapCheck(flags.sudo), remoteOptions(flags.nodeSSHFlags))
+				result, err := runOnNewHost(cmd, reader, target, remote.BootstrapCheck(flags.sudo), bootstrapSSHOptions(flags))
+				if err != nil {
+					return err
+				}
 				if err := bootstrapCheckError(target, flags.user, result); err != nil {
 					return err
 				}
@@ -383,9 +390,12 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --pol
 			}
 			// The script carries the node's private key, so it goes on
 			// stdin; see remote.BootstrapExec.
-			sshOpts := remoteOptions(flags.nodeSSHFlags)
+			sshOpts := bootstrapSSHOptions(flags)
 			sshOpts.Stdin = []byte(bootstrapCommand)
-			result := nodeRemoteRunner.Run(cmd.Context(), remote.Target{Host: target}, remote.BootstrapExec, sshOpts)
+			result, err := runOnNewHost(cmd, reader, target, remote.BootstrapExec, sshOpts)
+			if err != nil {
+				return err
+			}
 			if result.ExitCode != 0 {
 				cleanup := cleanUpBootstrap(cmd.Context(), c, flags.nodeName, result)
 				return bootstrapFailedError(target, flags.nodeName, result, cleanup)
@@ -408,6 +418,49 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --pol
 	cmd.Flags().StringVar(&flags.bootstrapURL, "bootstrap-url", remote.DefaultBootstrapURL, "Cinc install script URL")
 	cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "print the bootstrap script without creating a client or connecting")
 	return cmd
+}
+
+// bootstrapSSHOptions is remoteOptions for bootstrap, which on a terminal
+// offers to trust a host it hasn't seen (see runOnNewHost).
+func bootstrapSSHOptions(flags nodeBootstrapFlags) remote.SSHOptions {
+	opts := remoteOptions(flags.nodeSSHFlags)
+	opts.NewKnownHosts = stdinIsTTY()
+	return opts
+}
+
+// runOnNewHost runs command on target. A host being bootstrapped is often
+// brand new, so if known_hosts doesn't list it and there's a terminal, it
+// shows the host's key and asks whether to trust it. The question comes
+// between two connections: sshd would hang up on one left waiting for it.
+func runOnNewHost(cmd *cobra.Command, reader *bufio.Reader, target, command string, opts remote.SSHOptions) (remote.CommandResult, error) {
+	result := nodeRemoteRunner.Run(cmd.Context(), remote.Target{Host: target}, command, opts)
+	key := result.UnknownHostKey
+	if key == nil || !stdinIsTTY() {
+		return result, nil
+	}
+	out, host := cmd.ErrOrStderr(), remote.SanitizeLine(target)
+	fmt.Fprintf(out, `You haven't connected to %s from here before, so we can't tell on our own
+that it's really your machine.
+
+  Host key:  %s %s
+
+If someone is intercepting your connection, this is their key, and trusting it
+lets them collect your login. To be sure it's yours, check that this shows the
+same fingerprint on the host, for example from its console:
+
+  ssh-keygen -lf %s
+
+`, host, key.Type(), key.Fingerprint(), key.HostFile())
+	answer, err := promptNoDefault(reader, out, fmt.Sprintf("Trust %s and add its key to %s? [y/N]", host, key.KnownHosts()))
+	fmt.Fprintln(out)
+	// End of input is Ctrl-D: a no, like Enter.
+	if a := strings.ToLower(answer); err != nil || (a != "y" && a != "yes") {
+		return result, nil
+	}
+	if err := key.Trust(); err != nil {
+		return result, err
+	}
+	return nodeRemoteRunner.Run(cmd.Context(), remote.Target{Host: target}, command, opts), nil
 }
 
 // bootstrapTrustedCerts reads the certificates the CLI trusts for this
@@ -553,7 +606,7 @@ cinc node delete web01`,
 func addNodeSSHFlags(cmd *cobra.Command, flags *nodeSSHFlags) {
 	cmd.Flags().StringVar(&flags.user, "ssh-user", "", "SSH user")
 	cmd.Flags().StringVar(&flags.password, "ssh-password", "", "SSH password")
-	cmd.Flags().StringVar(&flags.identityFile, "ssh-identity-file", "", "SSH identity file")
+	cmd.Flags().StringVar(&flags.identityFile, "ssh-identity-file", "", "SSH private key to log in with (default: your SSH agent, then ~/.ssh/id_ed25519, id_ecdsa and id_rsa)")
 	cmd.Flags().StringVar(&flags.agentSocket, "ssh-agent-socket", "", "SSH agent socket path")
 	cmd.Flags().IntVar(&flags.port, "ssh-port", 22, "SSH port")
 	cmd.Flags().DurationVar(&flags.timeout, "ssh-timeout", 30*time.Second, "SSH connection timeout")
@@ -599,14 +652,13 @@ func promptNodeSSH(cmd *cobra.Command, query, sshCommand *string, flags *nodeSSH
 // explains anything still missing. Like promptNodeSSH it asks only on a
 // terminal, on stderr. Without one the node is named after the host, as
 // --node-name documents, rather than after a line read from stdin.
-func promptNodeBootstrap(cmd *cobra.Command, target *string, flags *nodeBootstrapFlags) error {
+func promptNodeBootstrap(cmd *cobra.Command, reader *bufio.Reader, target *string, flags *nodeBootstrapFlags) error {
 	if !stdinIsTTY() {
 		if flags.nodeName == "" {
 			flags.nodeName = *target
 		}
 		return nodeBootstrapMissingError(*target, flags.user, flags.nodeName)
 	}
-	reader := bufio.NewReader(cmd.InOrStdin())
 	out := cmd.ErrOrStderr()
 	var err error
 	if *target == "" {
