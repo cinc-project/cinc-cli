@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -176,4 +178,89 @@ func TestNodeBootstrapSaysSoWhenItCannotRemoveItsClient(t *testing.T) {
 	}}, false, http.StatusForbidden)
 	wantErrMentions(t, err, "boom", "couldn't remove", "cinc client delete web01")
 	wantEvents(t, events, "check", "create", "script", "delete")
+}
+
+// interruptedHost is a host whose bootstrap script runs until it's stopped.
+type interruptedHost struct {
+	bootstrapHost
+	interrupt func()
+}
+
+func (h *interruptedHost) Run(ctx context.Context, target remote.Target, command string, opts remote.SSHOptions) remote.CommandResult {
+	result := h.bootstrapHost.Run(ctx, target, command, opts)
+	if command == remote.BootstrapExec {
+		h.interrupt()
+		<-ctx.Done()
+	}
+	return result
+}
+
+func TestNodeBootstrapInterrupted(t *testing.T) {
+	stopped := remote.CommandResult{ExitCode: 143, Error: "Process exited with status 143"}
+	lost := remote.CommandResult{ExitCode: 255, Error: "wait: remote command exited without exit status or exit signal", MayBeRunning: true}
+	for name, tc := range map[string]struct {
+		script       remote.CommandResult
+		nodeSaved    bool
+		deleteStatus int
+		wants        []string
+		events       []string
+	}{
+		"stopped": {
+			stopped, false, http.StatusOK,
+			[]string{"interrupted", "removed the client", "same command again"}, []string{"check", "create", "script", "delete"},
+		},
+		"may be running": {
+			lost, false, http.StatusOK,
+			[]string{"removed the client", "may still be finishing"}, []string{"check", "create", "script", "delete"},
+		},
+		"already a node": {
+			stopped, true, http.StatusOK,
+			[]string{"already registered", "sudo cinc-client", "cinc node delete web01", "cinc client delete web01"}, []string{"check", "create", "script"},
+		},
+		"can't delete": {
+			stopped, false, http.StatusForbidden,
+			[]string{"couldn't remove", "cinc client delete web01"}, []string{"check", "create", "script", "delete"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var events []string
+			self, err := os.FindProcess(os.Getpid())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if runtime.GOOS == "windows" {
+				t.Skip("a process can't send itself Ctrl-C on Windows")
+			}
+			host := &interruptedHost{
+				bootstrapHost: bootstrapHost{script: tc.script, events: &events},
+				interrupt:     func() { _ = self.Signal(os.Interrupt) },
+			}
+			useRunner(t, host)
+			srv := bootstrapServer(t, tc.nodeSaved, tc.deleteStatus, &events)
+			_, errOut, err := runNodeWithStdin(t, "", "node", "bootstrap", "web01.example.com", "--node-name", "web01",
+				"--ssh-user", "ubuntu", "--config", writeCommandConfig(t, srv.URL), "--no-host-key-verify")
+			wantErrMentions(t, err, tc.wants...)
+			wantEvents(t, events, tc.events...)
+			if !strings.Contains(errOut, "Stopping") {
+				t.Errorf("an interrupt should be acknowledged at once:\n%s", errOut)
+			}
+		})
+	}
+}
+
+func TestNodeBootstrapClientAlreadyThere(t *testing.T) {
+	var events []string
+	useRunner(t, &bootstrapHost{events: &events})
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /organizations/acme/clients", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"error":["Client already exists"]}`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	_, err := runNode(t, "node", "bootstrap", "web01.example.com", "--node-name", "web01",
+		"--ssh-user", "ubuntu", "--config", writeCommandConfig(t, srv.URL), "--no-host-key-verify")
+	wantErrMentions(t, err, `already a client named "web01"`, "cinc client delete web01", "--node-name")
+	wantEvents(t, events, "check")
 }

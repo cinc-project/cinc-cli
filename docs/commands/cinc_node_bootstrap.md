@@ -14,8 +14,9 @@ and ask whether to trust it; without a terminal to ask on, it has to be there
 already. The host needs curl, and has to let the SSH user run sudo without a
 password.
 
-We check all of that before changing anything, and if the install fails we remove
-the client we registered, so you can run the same command again.
+We check all of that before changing anything. If the install fails, or you
+interrupt it with Ctrl-C, we remove the client we registered, so you can run the
+same command again.
 
 We say what each step is as it starts. Pass --verbose to follow everything the
 host prints, including the first Cinc Client run.

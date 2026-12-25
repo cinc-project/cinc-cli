@@ -78,6 +78,9 @@ type CommandResult struct {
 	// UnknownHostKey is set with ReasonUnknownHostKey. A caller can show it
 	// to the user, trust it, and run the command again.
 	UnknownHostKey *UnknownHostKey `json:"-"`
+	// MayBeRunning is set when the context ended before the command did, and
+	// the host didn't confirm in time that the command had stopped.
+	MayBeRunning bool `json:"-"`
 }
 
 // Runner executes a command on a target.
@@ -88,7 +91,13 @@ type Runner interface {
 // NativeRunner is a Runner backed by golang.org/x/crypto/ssh.
 type NativeRunner struct{}
 
-// Run executes command on target through SSH. A failure before the command
+// cancelGrace is how long Run waits for the host to end a command it was
+// told to stop.
+var cancelGrace = 10 * time.Second
+
+// Run executes command on target through SSH. When ctx ends first, it asks the
+// host to stop the command, so an interrupted one doesn't carry on by itself.
+// A failure before the command
 // could run comes back with Reason and Hint set, explaining it.
 func (NativeRunner) Run(ctx context.Context, target Target, command string, opts SSHOptions) CommandResult {
 	result := CommandResult{Host: target.Host}
@@ -120,6 +129,9 @@ func (NativeRunner) Run(ctx context.Context, target Target, command string, opts
 		return failed(result, connectError(target.Host, opts.withDefaults(), err))
 	}
 	defer func() { _ = conn.Close() }()
+	// The handshake and login don't take a context.
+	stopClosing := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopClosing()
 	if opts.VerifyHost {
 		config.HostKeyAlgorithms = hostKeyAlgorithms(verify, host, conn.RemoteAddr())
 	}
@@ -155,7 +167,12 @@ func (NativeRunner) Run(ctx context.Context, target Target, command string, opts
 	if opts.Stdin != nil {
 		session.Stdin = bytes.NewReader(opts.Stdin)
 	}
-	err = session.Run(command)
+	if !stopClosing() {
+		return failed(result, context.Cause(ctx))
+	}
+	if err = session.Start(command); err == nil {
+		result.MayBeRunning, err = waitOrStop(ctx, client, session)
+	}
 	flush()
 	result.Stdout = stdout.String()
 	result.Stderr = stderr.String()
@@ -170,6 +187,28 @@ func (NativeRunner) Run(ctx context.Context, target Target, command string, opts
 	result.ExitCode = 255
 	result.Error = err.Error()
 	return result
+}
+
+// waitOrStop waits for session's command. If ctx ends first it has the host
+// stop the command, and reports whether the command may still be running.
+func waitOrStop(ctx context.Context, client *ssh.Client, session *ssh.Session) (mayBeRunning bool, err error) {
+	done := make(chan error, 1)
+	go func() { done <- session.Wait() }()
+	select {
+	case err = <-done:
+		return false, err
+	case <-ctx.Done():
+	}
+	// sshd signals the command's whole process group. One that's too old to
+	// (before OpenSSH 7.9) ignores this.
+	_ = session.Signal(ssh.SIGTERM)
+	select {
+	case err = <-done:
+		return false, err
+	case <-time.After(cancelGrace):
+		_ = client.Close()
+		return true, <-done
+	}
 }
 
 // failed records err on result as a failure before the command ran.

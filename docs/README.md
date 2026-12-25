@@ -226,12 +226,13 @@ Before you run it, check that:
 
 `cinc` checks all of this before it changes anything, and says what each
 step is as it starts. `--verbose` shows everything the host prints. If the
-install fails, it removes the client it registered, so you can fix the
-problem and run the same command again.
+install fails, or you interrupt it with Ctrl-C, it removes the client it
+registered, so you can fix the problem and run the same command again.
 
-Interrupting it, with Ctrl-C or by closing the terminal, can leave that client
-behind. The next try then says it already exists: delete it with
-`cinc client delete <node name>` and run the command again.
+Quitting without that, with a second Ctrl-C or because the connection to the
+server is gone, can leave the client behind. The next try then says it already
+exists: delete it with `cinc client delete <node name>` and run the command
+again.
 
 `--interval` sets up a systemd timer that keeps running Cinc Client. Leave
 it out and Cinc Client runs once, until something else starts it. To manage

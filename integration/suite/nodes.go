@@ -1,8 +1,11 @@
 package suite
 
 import (
+	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -33,6 +36,7 @@ var nodeFamily = family{cases: []testCase{
 	{"nodes/bootstrap", []string{"node bootstrap"}, testNodeBootstrap},
 	{"nodes/bootstrap-host-not-ready", []string{"node bootstrap"}, testNodeBootstrapHostNotReady},
 	{"nodes/bootstrap-retry", []string{"node bootstrap"}, testNodeBootstrapRetry},
+	{"nodes/bootstrap-interrupt", []string{"node bootstrap"}, testNodeBootstrapInterrupt},
 	{"nodes/bootstrap-trust-host", []string{"node bootstrap"}, testNodeBootstrapTrustHost},
 	{"nodes/bootstrap-progress", []string{"node bootstrap"}, testNodeBootstrapProgress},
 	{"nodes/bootstrap-policy", []string{"node bootstrap"}, testNodeBootstrapPolicy},
@@ -533,6 +537,45 @@ func testNodeBootstrapRetry(t *testing.T, _ Target, c *cli) {
 	}
 	c.run(args...)
 	c.run("client", "show", name)
+}
+
+// testNodeBootstrapInterrupt checks that Ctrl-C stops the host's script and
+// takes the client off the server, so the same command works again.
+func testNodeBootstrapInterrupt(t *testing.T, _ Target, c *cli) {
+	if runtime.GOOS == "windows" {
+		t.Skip("one process can't send another Ctrl-C on Windows")
+	}
+	s := startSSHServer(t, "")
+	started := s.hangNext()
+	name := uniqueName(t, "boot")
+	c.cleanup("client", "delete", name)
+	args := append([]string{"node", "bootstrap", "127.0.0.1", "--node-name", name}, s.sshArgs()...)
+
+	cmd := exec.Command(c.bin, args...)
+	cmd.Dir = c.home
+	cmd.Env = append(c.baseEnv(), c.env...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(30 * time.Second):
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("the bootstrap script never started:\n%s", stderr.String())
+	}
+	if err := cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err == nil || !strings.Contains(stderr.String(), "same command again") {
+		t.Errorf("an interrupted bootstrap should fail and say what's next: %v\n%s", err, stderr.String())
+	}
+	if r := c.fail("client", "show", name); !hasStatus(r.stderr, 404) {
+		t.Errorf("the interrupted bootstrap left its client behind: %s", r)
+	}
+	c.run(args...)
 }
 
 // testNodeBootstrapTrustHost checks the question asked about a host that
