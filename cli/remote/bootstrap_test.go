@@ -27,6 +27,7 @@ func TestBootstrapCommandBuildsCincClientScript(t *testing.T) {
 		"sudo install -m 0600 /dev/null /etc/cinc/client.pem",
 		"chef_server_url 'https://cinc.example.test/organizations/acme'",
 		"node_name 'web01'",
+		"\nauthentication_protocol_version '1.3'\n",
 		"PRIVATE KEY",
 		"\"chef_environment\": \"prod\"",
 		"\"recipe[apt]\"",

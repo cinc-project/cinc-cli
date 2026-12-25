@@ -263,7 +263,11 @@ func firstBootJSON(opts BootstrapOptions) ([]byte, error) {
 }
 
 func clientRB(opts BootstrapOptions, keyPath, trustedCertsDir string) string {
-	rb := fmt.Sprintf("chef_server_url %s\nnode_name %s\nclient_key %s\n",
+	// Cinc Client signs its requests with SHA-1 (protocol 1.1) unless told
+	// otherwise. 1.3 is SHA-256. Every server that got this far supports it:
+	// cinc signs its own requests with 1.3, the one registering this node
+	// included.
+	rb := fmt.Sprintf("chef_server_url %s\nnode_name %s\nclient_key %s\nauthentication_protocol_version '1.3'\n",
 		rubylit.Quote(opts.ServerURL), rubylit.Quote(opts.NodeName), rubylit.Quote(keyPath))
 	if len(opts.TrustedCerts) > 0 {
 		rb += "trusted_certs_dir " + rubylit.Quote(trustedCertsDir) + "\n"
