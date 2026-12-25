@@ -134,8 +134,10 @@ func TestBootstrapExecCleansUpWhenSignaled(t *testing.T) {
 	terminateGroup(t, cmd)
 	_, _ = io.Copy(&stdout, pipe)
 	err = cmd.Wait()
-	if err == nil || cmd.ProcessState.ExitCode() != 143 {
-		t.Errorf("exit = %v, want status 143", err)
+	// The wrapper exits with 143. The login shell around it may have replaced
+	// itself with the wrapper, or be ended by the signal, as dash is.
+	if code := cmd.ProcessState.ExitCode(); err == nil || (code != 143 && code != -1) {
+		t.Errorf("exit = %v, want status 143 or an end by the signal", err)
 	}
 	if time.Since(begin) > 10*time.Second || strings.Contains(stdout.String(), "carried on") {
 		t.Errorf("the script went on after the signal:\n%s", stdout.String())
