@@ -10,6 +10,7 @@ root module, exactly as a release build is.
 | `suite/` | Every case, written once against a `suite.Target`, plus the coverage guard | Coverage guard on every `go test ./...` here |
 | `cincserverng/` | Runs the suite against an in-process [cinc-server-ng](https://github.com/cinc-project/cinc-server-ng) with signature checks and ACL enforcement on, twice: over plain HTTP and over HTTPS with the server serving TLS itself from a throwaway CA | Every pull request, every push to `main`, and every release tag before its binaries are published |
 | `cincservererlang/` | Runs the suite against the CINC Server Erlang stack (erchef) in AWS | By hand, with `run-cinc-server-erlang.sh` |
+| `hosts/` | `server create`, `node bootstrap` and `node run` against a real machine: a fresh VM with systemd, SELinux and a firewall | On Ubuntu 24.04 and Rocky 9 for every pull request, and every night on each system in `systems.json` |
 | `terraform/` | The AWS stack for `cincservererlang` | By hand, through the script |
 
 ```sh
@@ -20,6 +21,13 @@ go test ./cincserverng/ -run 'TestCincServerNG/nodes/'   # one family
 
 Set `CINC_BIN` to run the suite against an already-built binary (a release
 archive, say) instead of building one.
+
+## Running against a real machine
+
+The `hosts` tests set up a server and a node on the machine they're given, so
+they only run when `CINC_TEST_SSH_HOST` names one. `hosts/start-vm.sh` boots a
+VM for them, on a throwaway Ubuntu machine with KVM. To run them for a branch on
+every system, start the "Real hosts" workflow by hand in GitHub Actions.
 
 ## Writing a case
 

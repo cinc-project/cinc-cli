@@ -1,0 +1,9 @@
+[
+  {"name": "Debian 12", "pull_request": false, "image": "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2"},
+  {"name": "Debian 13", "pull_request": false, "image": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2"},
+  {"name": "Ubuntu 22.04", "pull_request": false, "image": "https://cloud-images.ubuntu.com/releases/22.04/release/ubuntu-22.04-server-cloudimg-amd64.img"},
+  {"name": "Ubuntu 24.04", "pull_request": true, "image": "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img"},
+  {"name": "Rocky 8", "pull_request": false, "image": "https://dl.rockylinux.org/pub/rocky/8/images/x86_64/Rocky-8-GenericCloud-Base.latest.x86_64.qcow2"},
+  {"name": "Rocky 9", "pull_request": true, "image": "https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud-Base.latest.x86_64.qcow2"},
+  {"name": "Rocky 10", "pull_request": false, "image": "https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud-Base.latest.x86_64.qcow2"}
+]
