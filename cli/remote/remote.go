@@ -121,7 +121,7 @@ func (NativeRunner) Run(ctx context.Context, target Target, command string, opts
 	}
 	defer func() { _ = conn.Close() }()
 	if opts.VerifyHost {
-		config.HostKeyAlgorithms = knownHostKeyAlgorithms(verify, host, conn.RemoteAddr())
+		config.HostKeyAlgorithms = hostKeyAlgorithms(verify, host, conn.RemoteAddr())
 	}
 	sshConn, chans, reqs, err := ssh.NewClientConn(conn, host, config.ClientConfig)
 	if err != nil {
@@ -523,46 +523,61 @@ var probeHostKey = func() ssh.PublicKey {
 	return key
 }()
 
-// knownHostKeyAlgorithms returns the host key algorithms to ask the server
-// for, in order: first those of the keys known_hosts lists for this host, so
-// the server presents a key we can check, then the rest, so a server that no
+// hostKeyAlgorithms returns the host key algorithms to ask the server for, in
+// order: first those of the keys known_hosts lists for this host, so the
+// server presents a key we can check, then the rest, so a server that no
 // longer has any of those keys still shows one and fails as a changed host
-// key rather than as a failed negotiation. This is what ssh does. A server usually has several host keys and
-// OpenSSH records only the one it negotiated, typically Ed25519, while
-// x/crypto on its own asks for ECDSA and RSA first; the server then shows a
-// key known_hosts doesn't list, which reads as a changed host key where `ssh`
-// succeeds. It returns nil, keeping x/crypto's defaults, when known_hosts
-// lists no plain key for the host (an unknown host, or one vouched for only
-// by an @cert-authority line).
-func knownHostKeyAlgorithms(callback ssh.HostKeyCallback, host string, remote net.Addr) []string {
-	keyErr, ok := errors.AsType[*knownhosts.KeyError](callback(host, remote, probeHostKey))
-	if !ok {
-		return nil
-	}
+// key rather than as a failed negotiation. This is what ssh does. A server
+// usually has several host keys and OpenSSH records only the one it
+// negotiated, typically Ed25519; x/crypto on its own asks for ECDSA and RSA
+// first, so the server would show a key known_hosts doesn't list, which reads
+// as a changed host key where `ssh` succeeds.
+func hostKeyAlgorithms(callback ssh.HostKeyCallback, host string, remote net.Addr) []string {
 	var algos []string
 	add := func(algo string) {
 		if !slices.Contains(algos, algo) {
 			algos = append(algos, algo)
 		}
 	}
-	for _, known := range keyErr.Want {
-		switch known.Key.Type() {
-		case ssh.KeyAlgoRSA:
-			// An RSA key signs with any of these; prefer SHA-2, as ssh does.
-			add(ssh.KeyAlgoRSASHA512)
-			add(ssh.KeyAlgoRSASHA256)
-			add(ssh.KeyAlgoRSA)
-		default:
-			add(known.Key.Type())
+	if keyErr, ok := errors.AsType[*knownhosts.KeyError](callback(host, remote, probeHostKey)); ok {
+		for _, known := range keyErr.Want {
+			switch known.Key.Type() {
+			case ssh.KeyAlgoRSA:
+				// An RSA key signs with any of these; prefer SHA-2, as ssh does.
+				add(ssh.KeyAlgoRSASHA512)
+				add(ssh.KeyAlgoRSASHA256)
+				add(ssh.KeyAlgoRSA)
+			default:
+				add(known.Key.Type())
+			}
 		}
 	}
-	if len(algos) == 0 {
-		return nil
-	}
-	for _, algo := range ssh.SupportedAlgorithms().HostKeys {
+	for _, algo := range openSSHHostKeyOrder() {
 		add(algo)
 	}
 	return algos
+}
+
+// openSSHHostKeyOrder is every host key algorithm we support, in the order
+// ssh prefers them. A host we don't know then shows the key ssh would show,
+// so its fingerprint can be compared with one from ssh.
+func openSSHHostKeyOrder() []string {
+	supported := ssh.SupportedAlgorithms().HostKeys
+	var algos []string
+	// Certificates come first, for a host known only through a
+	// @cert-authority line.
+	for _, algo := range supported {
+		if strings.HasSuffix(algo, "-cert-v01@openssh.com") {
+			algos = append(algos, algo)
+		}
+	}
+	algos = append(algos, ssh.KeyAlgoED25519,
+		ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521,
+		ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256)
+	algos = append(algos, supported...)
+	// SHA-1, for servers too old for anything else, as x/crypto also does
+	// when it isn't given a list.
+	return append(algos, ssh.InsecureAlgorithms().HostKeys...)
 }
 
 func expandHome(path string) string {
