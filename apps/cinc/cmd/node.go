@@ -395,7 +395,8 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]
 				bootstrapOpts.ClientKeyPEM = privateKey
 				req := &cinc.APIClient{Name: flags.nodeName}
 				req.PublicKey = publicKey
-				ctx, done := interruptible(cmd.Context(), errOut, target)
+				ctx, done := interruptible(cmd.Context(), errOut, target,
+					"Stopping, and removing the client we registered. Interrupt again to quit without that.")
 				defer done()
 				scriptCtx = ctx
 				// Not cut short by an interrupt: without the server's answer
@@ -504,9 +505,9 @@ same fingerprint on the host, for example from its console:
 
 // interruptible returns a context that ends when the user interrupts the
 // command or closes the terminal, for a step that has to be undone then. The
-// first signal says on out that we're stopping; a second one quits at once.
+// first signal prints stopping on out; a second one quits at once.
 // Call done when the step is over.
-func interruptible(parent context.Context, out io.Writer, target string) (ctx context.Context, done func()) {
+func interruptible(parent context.Context, out io.Writer, target, stopping string) (ctx context.Context, done func()) {
 	signals := []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
 	// Under nohup, closing the terminal isn't meant to stop anything.
 	signals = slices.DeleteFunc(signals, signal.Ignored)
@@ -515,7 +516,7 @@ func interruptible(parent context.Context, out io.Writer, target string) (ctx co
 	untell := context.AfterFunc(ctx, func() {
 		defer close(told)
 		release()
-		fmt.Fprintf(out, "%s: Stopping, and removing the client we registered. Interrupt again to quit without that.\n", remote.SanitizeLine(target))
+		fmt.Fprintf(out, "%s: %s\n", remote.SanitizeLine(target), stopping)
 	})
 	return ctx, func() {
 		if !untell() {

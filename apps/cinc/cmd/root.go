@@ -55,6 +55,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newUserCmd())
 	root.AddCommand(newGroupCmd())
 	root.AddCommand(newOrgCmd())
+	root.AddCommand(newServerCmd())
 	root.AddCommand(newServerAdminCmd())
 	root.AddCommand(newRoleCmd())
 	root.AddCommand(newEnvironmentCmd())

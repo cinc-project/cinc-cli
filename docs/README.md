@@ -12,7 +12,9 @@ Three steps to your first successful command:
 **1. Install the binary.** Follow [Install](../README.md#install) in the
 project README, which has commands for Linux and macOS.
 
-**2. Point cinc at your server.** Already have a Chef
+**2. Point cinc at your server.** Don't have one yet?
+[Set one up](#setting-up-a-server) with `cinc server create`, which also does
+this step. Already have a Chef
 `~/.chef/credentials`? See [Migrating from Chef](migrating-from-chef.md).
 `cinc` can migrate it for you on first run, or read it in place with
 `--config ~/.chef/credentials`. Otherwise, run the interactive
@@ -87,6 +89,8 @@ noun-verb grammar described below.
     (`create`, `delete`, `edit`, `list`, `show`)
   - [`cinc search`](commands/cinc_search.md): search the server for
     nodes, roles, environments, clients, or data bag items
+  - [`cinc server`](commands/cinc_server.md): install a Cinc Server
+    (`create`)
   - [`cinc server-admin`](commands/cinc_server-admin.md): who can manage
     every user on the server (`add`, `list`, `remove`); cinc-server-ng only
   - [`cinc supermarket`](commands/cinc_supermarket.md): cookbooks on
@@ -186,6 +190,30 @@ Use `json` to drive further processing (`jq` and friends); leave
 the flag off when you're driving the CLI interactively.
 
 ## Common workflows
+
+### Setting up a server
+
+If you don't have a Cinc Server yet, give `cinc` a Linux host that it can log in
+to as root, or as a user who can run `sudo` without a password:
+
+```sh
+cinc server create root@chef.example.com
+```
+
+It asks for the name of your organization, your user name, and whether you want
+the web console too. Then it installs
+[cinc-server-ng](https://github.com/cinc-project/cinc-server-ng), starts it,
+creates both and writes a profile that uses it. `cinc node list` works right
+away, and you can bootstrap your first node.
+
+- **The host** needs Debian 12, Ubuntu 22.04, or Red Hat Enterprise Linux, Rocky or
+  Alma 8, or a later release of one of them.
+- **Its name** has to lead to the host from this machine and from your nodes. If
+  that's another name than the one you log in with, pass it with `--server-name`.
+- **Ports** 443 and, for the console, 8443 are opened in a firewall on the host.
+  Open them yourself in one that your cloud provider runs.
+- **If something fails**, fix it and run the same command again. That's also how
+  to add the console later.
 
 ### Inspecting what's on the server
 
