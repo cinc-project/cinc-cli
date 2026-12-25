@@ -10,7 +10,7 @@ root module, exactly as a release build is.
 | `suite/` | Every case, written once against a `suite.Target`, plus the coverage guard | Coverage guard on every `go test ./...` here |
 | `cincserverng/` | Runs the suite against an in-process [cinc-server-ng](https://github.com/cinc-project/cinc-server-ng) with signature checks and ACL enforcement on, twice: over plain HTTP and over HTTPS with the server serving TLS itself from a throwaway CA | Every pull request, every push to `main`, and every release tag before its binaries are published |
 | `cincservererlang/` | Runs the suite against the CINC Server Erlang stack (erchef) in AWS | By hand, with `run-cinc-server-erlang.sh` |
-| `hosts/` | `server create`, `node bootstrap` and `node run` against a real machine: a fresh VM with systemd, SELinux and a firewall | On Ubuntu 24.04 and Rocky 9 for every pull request, and every night on each system in `systems.json` |
+| `hosts/` | `server create`, `node bootstrap` and `node run` against a real machine: a fresh VM with systemd, SELinux and a firewall | On Ubuntu 24.04 and Rocky 9 for every pull request, and every night on each system in `systems.json`. The same workflow bootstraps Windows Server over WinRM, with the suite's `nodes/bootstrap-winrm`: 2025 for pull requests, and 2022 as well every night |
 | `terraform/` | The AWS stack for `cincservererlang` | By hand, through the script |
 
 ```sh
