@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	sm "github.com/cinc-project/cinc-supermarket-api"
 )
 
@@ -344,7 +344,7 @@ func TestSearchKeyTypingFiresDebouncedSearch(t *testing.T) {
 	m.browse.searchInput.Focus()
 	m.browse.searchFocused = true
 
-	keyN := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")}
+	keyN := tea.KeyPressMsg{Code: 'n', Text: "n"}
 	next, cmd := handleSearchKey(m, keyN)
 	got := next.(model).browse
 	if got.query != "n" || got.mode != modeSearch {
@@ -372,7 +372,7 @@ func TestEscFromSearchModeKeepsQuery(t *testing.T) {
 	m.browse.searchFocused = true
 	m.browse.query = "nginx"
 
-	next, _ := handleSearchKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	next, _ := handleSearchKey(m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	got := next.(model).browse
 	if got.searchFocused {
 		t.Error("esc should blur the search input")
@@ -501,7 +501,7 @@ func TestDetailEscReturnsToBrowse(t *testing.T) {
 	m.view = viewDetail
 	m.detail.ready = true
 
-	next, _ := updateDetail(m, tea.KeyMsg{Type: tea.KeyEsc})
+	next, _ := updateDetail(m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	if next.(model).view != viewBrowse {
 		t.Errorf("view = %v, want viewBrowse", next.(model).view)
 	}
@@ -573,7 +573,7 @@ func TestStaleLoadMoreDroppedAfterSearchAndBack(t *testing.T) {
 	m, stale := scrolledPrefetch(t)
 	m.browse.searchInput.Focus()
 	m.browse.searchFocused = true
-	next, _ := handleSearchKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	next, _ := handleSearchKey(m, tea.KeyPressMsg{Code: 'x', Text: "x"})
 	m = next.(model)
 	if m.browse.loadingMore {
 		t.Error("starting a search should clear loadingMore")
@@ -600,5 +600,25 @@ func TestCurrentLoadMoreAppends(t *testing.T) {
 	}
 	if next.(model).browse.loadingMore {
 		t.Error("loadingMore should clear once the page lands")
+	}
+}
+
+func TestPasteIntoSearchFiresSearch(t *testing.T) {
+	m := newTestModel(t, &fakeClient{})
+	m.browse.searchInput.Focus()
+	m.browse.searchFocused = true
+
+	next, cmd := m.Update(tea.PasteMsg{Content: "nginx"})
+	got := next.(model).browse
+	if got.query != "nginx" || got.mode != modeSearch || !got.loading || cmd == nil {
+		t.Errorf("after a paste, query=%q mode=%v loading=%v cmd=%v", got.query, got.mode, got.loading, cmd != nil)
+	}
+}
+
+func TestPasteOutsideSearchIsIgnored(t *testing.T) {
+	m := newTestModel(t, &fakeClient{})
+	next, cmd := m.Update(tea.PasteMsg{Content: "nginx"})
+	if got := next.(model).browse; got.query != "" || cmd != nil {
+		t.Errorf("paste without a focused search: query=%q cmd=%v", got.query, cmd != nil)
 	}
 }

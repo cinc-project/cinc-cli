@@ -1,6 +1,7 @@
 package explore
 
 import (
+	"bytes"
 	"regexp"
 	"strings"
 	"testing"
@@ -41,12 +42,26 @@ func TestHighlightJSONColorsWhenEnabled(t *testing.T) {
 	}
 }
 
-// In a non-interactive environment (the test process is not a TTY) the color
-// probe must report false, so explore never injects escape codes into piped
-// or captured output.
+// When the output is not a TTY the color probe must report false, so explore
+// never injects escape codes into piped or captured output.
 func TestColorizeDisabledWithoutTTY(t *testing.T) {
-	if colorize(newStyles()) {
+	if colorize(&bytes.Buffer{}) {
 		t.Error("colorize reported true in a non-TTY test environment")
+	}
+}
+
+// The rest of the TUI drops its colors for NO_COLOR, so the JSON must too.
+func TestColorizeFollowsNoColor(t *testing.T) {
+	t.Setenv("TTY_FORCE", "1")
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("CLICOLOR", "")
+	t.Setenv("NO_COLOR", "")
+	if !colorize(&bytes.Buffer{}) {
+		t.Fatal("colorize reported false on a color terminal")
+	}
+	t.Setenv("NO_COLOR", "1")
+	if colorize(&bytes.Buffer{}) {
+		t.Error("colorize reported true with NO_COLOR set")
 	}
 }
 

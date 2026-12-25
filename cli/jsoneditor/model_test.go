@@ -5,14 +5,14 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
-func press(m Model, t tea.KeyType) Model { m, _ = m.Update(tea.KeyMsg{Type: t}); return m }
-func down(m Model) Model                 { return press(m, tea.KeyDown) }
-func tab(m Model) Model                  { return press(m, tea.KeyTab) }
+func press(m Model, t rune) Model { m, _ = m.Update(tea.KeyPressMsg{Code: t}); return m }
+func down(m Model) Model          { return press(m, tea.KeyDown) }
+func tab(m Model) Model           { return press(m, tea.KeyTab) }
 func runeKey(m Model, r rune) Model {
-	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	m, _ = m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
 	return m
 }
 
@@ -313,5 +313,54 @@ func TestStructuralViewWindowsToSelection(t *testing.T) {
 	}
 	if strings.Contains(view, `"key00"`) {
 		t.Errorf("far-off first key should have scrolled away:\n%s", view)
+	}
+}
+
+func paste(m Model, s string) Model { m, _ = m.Update(tea.PasteMsg{Content: s}); return m }
+
+// Pasted text reaches the inline, block and raw inputs.
+func TestPasteReachesActiveInput(t *testing.T) {
+	ok := func([]byte) error { return nil }
+
+	m := New([]byte(`{"port":80}`), ok)
+	m = enter(down(m))
+	m = commit(enter(paste(m, "80")))
+	if got := string(m.Committed()); !strings.Contains(got, `"port": 8080`) {
+		t.Errorf("inline paste committed %q", got)
+	}
+
+	m = New([]byte(`{"a":{}}`), ok)
+	m = enter(down(m))
+	m.textarea.SetValue("")
+	m = ctrlD(paste(m, "{\n  \"b\": 1\n}"))
+	if got := string(m.Value()); m.state != stNavigating || !strings.Contains(got, `"b": 1`) {
+		t.Errorf("block paste gave %q, err=%q", got, m.errMsg)
+	}
+
+	m = tab(m)
+	m.textarea.SetValue("")
+	m = paste(m, `{"c":2}`)
+	if got := string(m.Value()); !strings.Contains(got, `"c": 2`) {
+		t.Errorf("raw paste gave %q", got)
+	}
+}
+
+// Without an open input a paste is not a command, and on the save preview it
+// must not change the text the user is confirming.
+func TestPasteIgnoredWithoutInput(t *testing.T) {
+	m := New([]byte(`{"port":80}`), func([]byte) error { return nil })
+	before := string(m.Value())
+	m = paste(m, "d")
+	if got := string(m.Value()); got != before {
+		t.Errorf("paste while navigating changed the document to %q", got)
+	}
+
+	m = ctrlD(tab(m))
+	if m.state != stPreview {
+		t.Fatalf("precondition: state = %v, want the preview", m.state)
+	}
+	m = esc(paste(m, "junk"))
+	if got := m.textarea.Value(); strings.Contains(got, "junk") {
+		t.Errorf("paste on the preview changed the text to %q", got)
 	}
 }

@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textarea"
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textarea"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	cinc "github.com/cinc-project/cinc-api"
 
 	"github.com/cinc-project/cinc-cli/cli/jsoneditor"
+	"github.com/cinc-project/cinc-cli/cli/tui"
 )
 
 // focus identifies which part of the form has the keyboard.
@@ -79,19 +80,19 @@ func New(node *cinc.Node) (Model, error) {
 		return Model{}, err
 	}
 
-	env := textinput.New()
+	env := tui.NewTextInput()
 	env.Prompt = ""
 	env.SetValue(node.Environment)
 	env.Placeholder = "_default"
 
-	pg := textinput.New()
+	pg := tui.NewTextInput()
 	pg.Prompt = ""
 	pg.SetValue(node.PolicyGroup)
-	pn := textinput.New()
+	pn := tui.NewTextInput()
 	pn.Prompt = ""
 	pn.SetValue(node.PolicyName)
 
-	rl := textarea.New()
+	rl := tui.NewTextArea()
 	rl.ShowLineNumbers = false
 	rl.Prompt = ""
 	rl.SetValue(runListText(node))
@@ -118,20 +119,20 @@ func NewCreate() (Model, error) {
 		return Model{}, err
 	}
 
-	name := textinput.New()
+	name := tui.NewTextInput()
 	name.Prompt = ""
 	name.Placeholder = "new-node"
 
-	env := textinput.New()
+	env := tui.NewTextInput()
 	env.Prompt = ""
 	env.Placeholder = "_default"
 
-	pg := textinput.New()
+	pg := tui.NewTextInput()
 	pg.Prompt = ""
-	pn := textinput.New()
+	pn := tui.NewTextInput()
 	pn.Prompt = ""
 
-	rl := textarea.New()
+	rl := tui.NewTextArea()
 	rl.ShowLineNumbers = false
 	rl.Prompt = ""
 
@@ -157,16 +158,19 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	if sz, ok := msg.(tea.WindowSizeMsg); ok {
 		m.setSize(sz.Width, sz.Height)
 	}
-	k, ok := msg.(tea.KeyMsg)
+	k, ok := msg.(tea.KeyPressMsg)
 	if !ok {
+		if _, paste := msg.(tea.PasteMsg); paste && !m.typing() {
+			return m, nil
+		}
 		return m.forward(msg)
 	}
-	switch k.Type {
-	case tea.KeyCtrlC:
+	switch tui.Key(k) {
+	case "ctrl+c":
 		m.aborted = true
 		m.finished = true
 		return m, nil
-	case tea.KeyCtrlD:
+	case "ctrl+d":
 		return m.save(), nil
 	}
 	if m.dived {
@@ -179,35 +183,41 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 // fields, Enter dives into the run-list or attributes editor, Esc cancels
 // the whole edit. Text fields are edited inline while focused; the run-list
 // and attributes sections ignore typing until dived into.
-func (m Model) updateNavigating(k tea.KeyMsg) (Model, tea.Cmd) {
-	switch k.Type {
-	case tea.KeyUp:
+func (m Model) updateNavigating(k tea.KeyPressMsg) (Model, tea.Cmd) {
+	switch tui.Key(k) {
+	case "up":
 		m.setFocus(m.focus - 1)
 		return m, nil
-	case tea.KeyDown:
+	case "down":
 		m.setFocus(m.focus + 1)
 		return m, nil
-	case tea.KeyEsc:
+	case "esc":
 		m.aborted = true
 		m.finished = true
 		return m, nil
-	case tea.KeyEnter:
+	case "enter":
 		if m.focus == focusRunList || m.focus == focusAttrs {
 			m.enterDive()
 		}
 		return m, nil
 	}
-	if m.focus == focusRunList || m.focus == focusAttrs {
-		return m, nil // not dived: nothing to type into
+	if !m.typing() {
+		return m, nil
 	}
 	return m.forward(k)
+}
+
+// typing reports whether the focused field takes text: the run list and the
+// attributes do only once dived into.
+func (m Model) typing() bool {
+	return m.dived || (m.focus != focusRunList && m.focus != focusAttrs)
 }
 
 // updateDived forwards keys to the dived-into section. Esc cancels an open
 // attribute sub-edit if there is one, otherwise it backs out to the field
 // cursor.
-func (m Model) updateDived(k tea.KeyMsg) (Model, tea.Cmd) {
-	if k.Type == tea.KeyEsc {
+func (m Model) updateDived(k tea.KeyPressMsg) (Model, tea.Cmd) {
+	if tui.Key(k) == "esc" {
 		if m.focus == focusAttrs && m.attrs.Editing() {
 			return m.forward(k)
 		}
@@ -216,7 +226,7 @@ func (m Model) updateDived(k tea.KeyMsg) (Model, tea.Cmd) {
 	}
 	// In the run list, Enter starts a new indented, bulleted line rather than
 	// a bare newline, so every entry stays prefixed alike.
-	if m.focus == focusRunList && k.Type == tea.KeyEnter {
+	if m.focus == focusRunList && tui.Key(k) == "enter" {
 		m.runList.InsertString("\n" + runListBullet)
 		return m, nil
 	}
@@ -339,10 +349,10 @@ func (m *Model) exitDive() {
 func (m *Model) setSize(w, h int) {
 	m.width, m.height = w, h
 	fieldWidth := max(w-16, 10)
-	m.nameInput.Width = fieldWidth
-	m.env.Width = fieldWidth
-	m.policyGroup.Width = fieldWidth
-	m.policyName.Width = fieldWidth
+	m.nameInput.SetWidth(fieldWidth)
+	m.env.SetWidth(fieldWidth)
+	m.policyGroup.SetWidth(fieldWidth)
+	m.policyName.SetWidth(fieldWidth)
 	m.runList.SetWidth(w)
 	m.runList.SetHeight(4)
 	// The attributes editor takes whatever vertical space the fixed chrome
