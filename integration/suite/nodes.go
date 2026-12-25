@@ -31,6 +31,7 @@ var nodeFamily = family{cases: []testCase{
 	{"nodes/format-json", []string{"node create", "node edit", "node environment-set", "node policy-set", "node delete"}, testNodeFormatJSON},
 	{"nodes/ssh-skip-search", []string{"node ssh"}, testNodeSSHSkipSearch},
 	{"nodes/ssh-search", []string{"node ssh"}, testNodeSSHSearch},
+	{"nodes/run", []string{"node run"}, testNodeRun},
 	{"nodes/ssh-search-merged-attribute", []string{"node ssh"}, testNodeSSHSearchMergedAttribute},
 	{"nodes/ssh-search-missing-attribute", []string{"node ssh"}, testNodeSSHSearchMissingAttribute},
 	{"nodes/bootstrap", []string{"node bootstrap"}, testNodeBootstrap},
@@ -383,6 +384,33 @@ func testNodeSSHSearch(t *testing.T, _ Target, c *cli) {
 // testNodeSSHSearchMergedAttribute reads the host from a dotted --attribute
 // whose value is split across precedence levels: the override address must
 // win over the default one, and an automatic sibling key must not hide it.
+// testNodeRun checks that a name means that node and no other, and that the
+// command sent runs Cinc Client.
+func testNodeRun(t *testing.T, _ Target, c *cli) {
+	s := startSSHServer(t, "Infra Phase complete\n")
+	name := uniqueName(t, "node")
+	for _, n := range []string{name, name + "0"} {
+		file := writeJSON(t, map[string]any{
+			"name":             n,
+			"chef_environment": "_default",
+			"automatic":        map[string]any{"fqdn": "127.0.0.1", "platform": "debian"},
+		})
+		c.run("node", "create", n, "--file", file)
+		c.cleanup("node", "delete", n)
+	}
+	eventually(t, searchTimeout, func() error {
+		r := c.exec(runOpts{}, append([]string{"node", "run", name}, s.sshArgs()...)...)
+		if r.exitCode != 0 || r.stdout != "127.0.0.1\tInfra Phase complete\n" || !strings.Contains(r.stderr, "finished on 1 host") {
+			return fmt.Errorf("node run by name: %s", r)
+		}
+		return nil
+	})
+	if got := s.received()[0]; !strings.Contains(got, "cinc-client") {
+		t.Errorf("node run sent %q", got)
+	}
+	wantFailure(t, c.fail(append([]string{"node", "run", name, name + "-typo"}, s.sshArgs()...)...), "no node named "+name+"-typo")
+}
+
 func testNodeSSHSearchMergedAttribute(t *testing.T, _ Target, c *cli) {
 	s := startSSHServer(t, "hello from merged\n")
 	name := uniqueName(t, "node")

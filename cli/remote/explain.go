@@ -33,6 +33,7 @@ const (
 	ReasonAuth            = "auth"
 	ReasonHandshake       = "handshake"
 	ReasonSession         = "session"
+	ReasonCertificate     = "certificate"
 )
 
 // Error is an SSH failure explained for someone who may never have used SSH
