@@ -55,6 +55,8 @@ func TestCincServerErlang(t *testing.T) {
 			"orgs/already-exists": superuserOnlyOrgCreate,
 			"orgs/member-add": "erchef: POST /organizations/<org>/users (adding a member without an invitation) " +
 				"is superuser-only; the admin, in server-admins, gets 403 missing create permission",
+			"users/server-admin":                noServerAdminRoute,
+			"users/server-admin-superuser-only": noServerAdminRoute,
 		},
 	})
 }
@@ -65,6 +67,11 @@ func TestCincServerErlang(t *testing.T) {
 // permission. cinc-server-ng lets server-admins create orgs as an extension.
 const superuserOnlyOrgCreate = "erchef: POST /organizations is superuser-only; " +
 	"the admin, in server-admins, gets 403 missing create permission"
+
+// noServerAdminRoute is the gap for `cinc server-admin`, which uses a route
+// only cinc-server-ng has.
+const noServerAdminRoute = "erchef has no API for server admins: " +
+	"chef-server-ctl grant-server-admin-permissions writes bifrost directly"
 
 // waitForStack blocks until the server answers and the bootstrap has created
 // the admin and both orgs. The check signs with the admin key through

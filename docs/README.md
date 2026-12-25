@@ -87,6 +87,8 @@ noun-verb grammar described below.
     (`create`, `delete`, `edit`, `list`, `show`)
   - [`cinc search`](commands/cinc_search.md): search the server for
     nodes, roles, environments, clients, or data bag items
+  - [`cinc server-admin`](commands/cinc_server-admin.md): who can manage
+    every user on the server (`add`, `list`, `remove`); cinc-server-ng only
   - [`cinc supermarket`](commands/cinc_supermarket.md): cookbooks on
     Chef Supermarket (`download`, `explore`, `list`, `search`, `share`,
     `show`)
