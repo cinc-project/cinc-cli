@@ -1,17 +1,16 @@
 package suite
 
 import (
-	"bytes"
 	"errors"
 	"io"
 	"os"
 	"os/exec"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"charm.land/cvt"
 	"github.com/creack/pty"
 )
 
@@ -24,8 +23,7 @@ type tui struct {
 	done chan error
 
 	mu   sync.Mutex
-	out  bytes.Buffer // everything the program has drawn
-	mark int          // waitFor only looks at output after this offset
+	term *cvt.Emulator // what the program has drawn; writes and reads of the screen hold mu
 }
 
 // tuiTimeout bounds how long a TUI step may take to show its result.
@@ -42,14 +40,17 @@ func (c *cli) startTUI(args ...string) *tui {
 	if err != nil {
 		c.t.Fatalf("start cinc %s on a pty: %v", strings.Join(args, " "), err)
 	}
-	u := &tui{t: c.t, ptmx: ptmx, cmd: cmd, done: make(chan error, 1)}
+	u := &tui{t: c.t, ptmx: ptmx, cmd: cmd, done: make(chan error, 1), term: cvt.NewEmulator(200, 50)}
+	// The terminal's replies to the program's queries. Without a reader the
+	// emulator blocks on the first one.
+	go func() { _, _ = io.Copy(ptmx, u.term) }()
 	go func() {
 		buf := make([]byte, 4096)
 		for {
 			n, err := ptmx.Read(buf)
 			if n > 0 {
 				u.mu.Lock()
-				u.out.Write(buf[:n])
+				_, _ = u.term.Write(buf[:n])
 				u.mu.Unlock()
 			}
 			if err != nil {
@@ -61,54 +62,36 @@ func (c *cli) startTUI(args ...string) *tui {
 	c.t.Cleanup(func() {
 		_ = cmd.Process.Kill()
 		_ = ptmx.Close()
+		_ = u.term.Close()
 	})
 	return u
 }
 
-// ansi matches the terminal control sequences a TUI draws with: CSI, OSC
-// and the two-byte escapes.
-var ansi = regexp.MustCompile(`\x1b\[[0-9;?<=>]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>78DEHMNOZc]`)
-
-// screen returns what the program has drawn since the last send, with the
-// control sequences stripped.
+// screen returns the text on the terminal. The program redraws only the cells
+// that change, so its raw output does not hold the words a person reads.
 func (u *tui) screen() string {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return ansi.ReplaceAllString(u.out.String()[u.mark:], "")
+	return u.term.String()
 }
 
-// send types each of keys in turn, and moves the mark so waitFor sees only
-// what they drew. Each one is written on its own, a moment apart: bubbletea
-// reads the runes that arrive together as one key message, so "/" followed
-// at once by a name would read as the name rather than the filter key.
+// send types each of keys in turn.
 func (u *tui) send(keys ...string) {
 	u.t.Helper()
-	u.mu.Lock()
-	u.mark = u.out.Len()
-	u.mu.Unlock()
-	for i, k := range keys {
-		if i > 0 {
-			time.Sleep(150 * time.Millisecond)
+	for _, k := range keys {
+		if _, err := io.WriteString(u.ptmx, k); err != nil {
+			u.t.Fatalf("write %q to the pty: %v", k, err)
 		}
-		u.press(k)
 	}
 }
 
-// press types keys without moving the mark.
-func (u *tui) press(keys string) {
-	u.t.Helper()
-	if _, err := io.WriteString(u.ptmx, keys); err != nil {
-		u.t.Fatalf("write %q to the pty: %v", keys, err)
-	}
-}
-
-// waitFor waits until the program has drawn want since the last send.
+// waitFor waits until want is on the screen.
 func (u *tui) waitFor(want string) {
 	u.t.Helper()
 	deadline := time.Now().Add(tuiTimeout)
 	for !strings.Contains(u.screen(), want) {
 		if time.Now().After(deadline) {
-			u.t.Fatalf("explore never drew %q; since the last keys it drew:\n%s", want, u.screen())
+			u.t.Fatalf("explore never drew %q; the screen shows:\n%s", want, u.screen())
 		}
 		time.Sleep(100 * time.Millisecond)
 	}

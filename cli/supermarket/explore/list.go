@@ -5,12 +5,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/key"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	sm "github.com/cinc-project/cinc-supermarket-api"
 
 	"github.com/cinc-project/cinc-cli/cli/progname"
+	"github.com/cinc-project/cinc-cli/cli/tui"
 )
 
 const (
@@ -41,8 +42,12 @@ func updateBrowse(m model, msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.browse.previewBusy = true
 		return m, loadDetail(m.ctx, m.client, msg.name, msg.reqID, targetPreview)
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return handleBrowseKey(m, msg)
+	case tea.PasteMsg:
+		if m.browse.searchFocused {
+			return updateSearch(m, msg)
+		}
 	}
 	return m, nil
 }
@@ -128,7 +133,7 @@ func applyCookbookDetail(m model, msg cookbookDetailMsg) (tea.Model, tea.Cmd) {
 // handleBrowseKey routes a key event by mode. A pending install
 // confirmation intercepts everything; otherwise, in search mode printable
 // characters edit the query, and in nav mode sort/quit/etc. hotkeys win.
-func handleBrowseKey(m model, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func handleBrowseKey(m model, msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.browse.confirmInstall {
 		return handleInstallConfirm(m, msg)
 	}
@@ -138,7 +143,7 @@ func handleBrowseKey(m model, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return handleNavKey(m, msg)
 }
 
-func handleNavKey(m model, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func handleNavKey(m model, msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case key.Matches(msg, m.keys.Quit):
 		return m, tea.Quit
@@ -195,7 +200,7 @@ func startInstall(m model) (tea.Model, tea.Cmd) {
 
 // handleInstallConfirm resolves the y/n prompt. Enter or y proceeds;
 // anything else cancels.
-func handleInstallConfirm(m model, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func handleInstallConfirm(m model, msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "y", "Y", "enter":
 		m.browse.confirmInstall = false
@@ -232,9 +237,9 @@ func applyInstallDone(m model, msg installDoneMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func handleSearchKey(m model, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.Type {
-	case tea.KeyEsc:
+func handleSearchKey(m model, msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch tui.Key(msg) {
+	case "esc":
 		m.browse.searchInput.Blur()
 		m.browse.searchFocused = false
 		if m.browse.searchInput.Value() == "" && m.browse.mode == modeSearch {
@@ -242,14 +247,20 @@ func handleSearchKey(m model, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.browse.query = m.browse.searchInput.Value()
 		return m, nil
-	case tea.KeyEnter:
+	case "enter":
 		m.browse.searchInput.Blur()
 		m.browse.searchFocused = false
 		m.browse.query = m.browse.searchInput.Value()
 		return m, nil
-	case tea.KeyCtrlC:
+	case "ctrl+c":
 		return m, tea.Quit
 	}
+	return updateSearch(m, msg)
+}
+
+// updateSearch edits the query with a keypress or a paste, and searches for
+// the result.
+func updateSearch(m model, msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.browse.searchInput, cmd = m.browse.searchInput.Update(msg)
 	newQuery := m.browse.searchInput.Value()

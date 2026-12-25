@@ -5,23 +5,27 @@ import (
 	"fmt"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	cinc "github.com/cinc-project/cinc-api"
 
 	"github.com/cinc-project/cinc-cli/cli/jsoneditor"
 )
 
-func keyType(m Model, t tea.KeyType) Model { m, _ = m.Update(tea.KeyMsg{Type: t}); return m }
-func ctrlD(m Model) Model                  { return keyType(m, tea.KeyCtrlD) }
-func ctrlC(m Model) Model                  { return keyType(m, tea.KeyCtrlC) }
-func down(m Model) Model                   { return keyType(m, tea.KeyDown) }
-func up(m Model) Model                     { return keyType(m, tea.KeyUp) }
-func enter(m Model) Model                  { return keyType(m, tea.KeyEnter) }
-func esc(m Model) Model                    { return keyType(m, tea.KeyEsc) }
+func keyType(m Model, t rune) Model { m, _ = m.Update(tea.KeyPressMsg{Code: t}); return m }
+func ctrl(m Model, r rune) Model {
+	m, _ = m.Update(tea.KeyPressMsg{Code: r, Mod: tea.ModCtrl})
+	return m
+}
+func ctrlD(m Model) Model { return ctrl(m, 'd') }
+func ctrlC(m Model) Model { return ctrl(m, 'c') }
+func down(m Model) Model  { return keyType(m, tea.KeyDown) }
+func up(m Model) Model    { return keyType(m, tea.KeyUp) }
+func enter(m Model) Model { return keyType(m, tea.KeyEnter) }
+func esc(m Model) Model   { return keyType(m, tea.KeyEsc) }
 
 func typeRunes(m Model, s string) Model {
 	for _, r := range s {
-		m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m, _ = m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
 	}
 	return m
 }
@@ -316,5 +320,57 @@ func TestFormSaveRejectsInvalidOpenAttributeEdit(t *testing.T) {
 	}
 	if !m.dived || m.focus != focusAttrs || !m.attrs.Editing() {
 		t.Errorf("expected to stay in the open attribute edit: dived=%v focus=%v editing=%v", m.dived, m.focus, m.attrs.Editing())
+	}
+}
+
+func paste(m Model, s string) Model { m, _ = m.Update(tea.PasteMsg{Content: s}); return m }
+
+// Pasted text reaches every field of the form.
+func TestFormPaste(t *testing.T) {
+	m := newCreateForm(t)
+	for _, s := range []string{"web01", "prod", "stable", "base"} {
+		m = down(paste(m, s))
+	}
+	m = enter(m)
+	m = paste(m, "recipe[nginx]\n- role[web]")
+	m = down(esc(m))
+	m = enter(m)
+	m = enter(m) // edit the first attribute key, "normal"
+	if !m.attrs.Editing() {
+		t.Fatal("expected an open inline edit")
+	}
+	m = ctrl(m, 'u')
+	m = paste(m, "override")
+	m = ctrlD(m)
+	if !m.Finished() {
+		t.Fatalf("expected the form to save, err=%q", m.errMsg)
+	}
+	n := m.Result()
+	if n.Name != "web01" || n.Environment != "prod" || n.PolicyGroup != "stable" || n.PolicyName != "base" {
+		t.Errorf("pasted fields = %q %q %q %q", n.Name, n.Environment, n.PolicyGroup, n.PolicyName)
+	}
+	if got := fmt.Sprint(n.RunList); got != "[recipe[nginx] role[web]]" {
+		t.Errorf("run list = %s", got)
+	}
+}
+
+// The run list and the attributes take no text until dived into, even when
+// the attributes were left in raw mode with their text area focused.
+func TestFormPasteIgnoredUntilDived(t *testing.T) {
+	m := newForm(t, &cinc.Node{Name: "web01"})
+	for range 4 {
+		m = down(m)
+	}
+	m = paste(m, "recipe[nginx]")
+	if got := m.runList.Value(); got != "" {
+		t.Errorf("run list = %q, want the paste ignored", got)
+	}
+	m = enter(down(m))
+	m = keyType(m, tea.KeyTab)
+	m = esc(m)
+	before := string(m.attrs.Value())
+	m = paste(m, "junk")
+	if got := string(m.attrs.Value()); m.dived || got != before {
+		t.Errorf("attributes = %q, want them unchanged", got)
 	}
 }

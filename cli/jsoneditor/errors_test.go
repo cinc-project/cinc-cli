@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func wantMsg(t *testing.T, err error, wants ...string) {
@@ -89,7 +89,7 @@ func TestRunFailureSaysNothingWasSaved(t *testing.T) {
 // A save that fails to parse in raw mode tells the user it wasn't saved.
 func TestRawSaveErrorSaysNotSaved(t *testing.T) {
 	m := New([]byte(`{`), func([]byte) error { return nil })
-	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlD})
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl})
 	if m.Finished() {
 		t.Fatal("a malformed document must not finish the edit")
 	}

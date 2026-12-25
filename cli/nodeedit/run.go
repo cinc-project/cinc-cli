@@ -1,10 +1,13 @@
 package nodeedit
 
 import (
-	tea "github.com/charmbracelet/bubbletea"
+	"os"
+
+	tea "charm.land/bubbletea/v2"
 	cinc "github.com/cinc-project/cinc-api"
 
 	"github.com/cinc-project/cinc-cli/cli/jsoneditor"
+	"github.com/cinc-project/cinc-cli/cli/tui"
 )
 
 // Run drives the node-edit form as a standalone full-screen program. It
@@ -18,7 +21,7 @@ func Run(node *cinc.Node) (*cinc.Node, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	final, err := tea.NewProgram(runner{m: m}, tea.WithAltScreen()).Run()
+	final, err := tea.NewProgram(runner{m: m}, tea.WithColorProfile(tui.ColorProfile(os.Stdout))).Run()
 	if err != nil {
 		return nil, false, jsoneditor.RunFailed(err)
 	}
@@ -44,4 +47,8 @@ func (r runner) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return r, cmd
 }
 
-func (r runner) View() string { return r.m.View() }
+func (r runner) View() tea.View {
+	v := tea.NewView(r.m.View())
+	v.AltScreen = true
+	return v
+}

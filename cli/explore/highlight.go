@@ -1,11 +1,15 @@
 package explore
 
 import (
+	"io"
 	"strings"
 
 	"github.com/alecthomas/chroma/v2/formatters"
 	"github.com/alecthomas/chroma/v2/lexers"
 	chromastyles "github.com/alecthomas/chroma/v2/styles"
+	"github.com/charmbracelet/colorprofile"
+
+	"github.com/cinc-project/cinc-cli/cli/tui"
 )
 
 // jsonHighlightStyle is the chroma style used for the JSON detail and summary
@@ -50,10 +54,9 @@ func colorizeJSON(src string) string {
 	return b.String()
 }
 
-// colorize reports whether the active terminal supports color, piggybacking on
-// lipgloss's own detection: a styled render only emits escape codes when the
-// renderer's color profile is non-Ascii. This keeps JSON highlighting in lock
-// step with the rest of the TUI's coloring (and off in non-TTY output).
-func colorize(s styles) bool {
-	return strings.Contains(s.Body.Render(" "), "\x1b")
+// colorize reports whether w is a terminal that takes color. It is the same
+// check the program's own coloring follows, so JSON highlighting is on exactly
+// when the rest of the TUI is in color.
+func colorize(w io.Writer) bool {
+	return tui.ColorProfile(w) > colorprofile.ASCII
 }

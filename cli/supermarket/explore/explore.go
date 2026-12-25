@@ -11,11 +11,12 @@ import (
 	"runtime"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	sm "github.com/cinc-project/cinc-supermarket-api"
 	"github.com/mattn/go-isatty"
 
 	"github.com/cinc-project/cinc-cli/cli/progname"
+	"github.com/cinc-project/cinc-cli/cli/tui"
 )
 
 // Options configures Run.
@@ -62,7 +63,7 @@ func Run(ctx context.Context, opts Options) error {
 		tea.WithContext(ctx),
 		tea.WithInput(opts.Stdin),
 		tea.WithOutput(opts.Stdout),
-		tea.WithAltScreen(),
+		tea.WithColorProfile(tui.ColorProfile(opts.Stdout)),
 	)
 	if _, err := p.Run(); err != nil {
 		return fmt.Errorf("supermarket explore: %w", err)

@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // nodesMux serves a node index and a single node document.
@@ -174,6 +174,82 @@ func indexOf(s, sub string) int {
 
 // keyRunes builds a KeyMsg that types s in one batch, which the
 // textinput model accepts as pasted-style input.
-func keyRunes(s string) tea.KeyMsg {
-	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
+func keyRunes(s string) tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: []rune(s)[0], Text: s}
+}
+
+// Pasting into the list filter narrows the rows as typing does, and pulls the
+// cursor back onto a row that still matches.
+func TestPasteIntoListFilter(t *testing.T) {
+	m := modelOnKinds(t, testClient(t, nodesMux(t)))
+	m, cmd := pressKey(t, m, tea.KeyEnter)
+	m, _ = step(t, m, drain(cmd))
+	m, _ = pressRune(t, m, 'G')
+	m, _ = pressRune(t, m, '/')
+	last := m.cursor
+
+	m, cmd = step(t, m, tea.PasteMsg{Content: "web"})
+	rows := m.filteredRows()
+	if got := names(rows); !equal(got, []string{"web01", "web02"}) {
+		t.Errorf("filtered rows = %v, want web01,web02", got)
+	}
+	if last < len(rows) {
+		t.Fatalf("precondition: cursor %d was already within %d rows", last, len(rows))
+	}
+	if m.cursor != len(rows)-1 {
+		t.Errorf("cursor = %d, want the last matching row %d", m.cursor, len(rows)-1)
+	}
+	if cmd == nil {
+		t.Error("a pasted filter should schedule the new row's summary")
+	}
+}
+
+// Without a focused input a paste does nothing, even when it spells a key.
+func TestPasteOutsideAnInputIsIgnored(t *testing.T) {
+	m := modelOnKinds(t, testClient(t, nodesMux(t)))
+	m, cmd := pressKey(t, m, tea.KeyEnter)
+	m, _ = step(t, m, drain(cmd))
+	m, cmd = step(t, m, tea.PasteMsg{Content: "d"})
+	if m.screen != screenList || m.filter.Value() != "" || cmd != nil {
+		t.Errorf("paste on the list: screen=%v filter=%q cmd=%v", m.screen, m.filter.Value(), cmd != nil)
+	}
+}
+
+func TestPasteIntoModalInputs(t *testing.T) {
+	m, _ := openNodes(t, searchMux(t))
+	m, _ = pressRune(t, m, 's')
+	m, _ = step(t, m, tea.PasteMsg{Content: "role:web"})
+	if got := m.searchInput.Value(); got != "role:web" {
+		t.Errorf("search query = %q, want the pasted text", got)
+	}
+
+	m, _ = pressKey(t, m, tea.KeyEsc)
+	m.cur = dataBagKind{}
+	m, _ = m2(m.startCreate())
+	m, _ = step(t, m, tea.PasteMsg{Content: "creds"})
+	if got := m.nameInput.Value(); got != "creds" {
+		t.Errorf("name = %q, want the pasted text", got)
+	}
+}
+
+// A paste reaches the embedded editors through their adapters.
+func TestPasteIntoEmbeddedEditors(t *testing.T) {
+	m := modelOnKinds(t, testClient(t, nodesMux(t)))
+	m.cur = newNodeKind()
+	m.openEditor(actionCreate, "", nil)
+	m, _ = step(t, m, tea.PasteMsg{Content: "db01"})
+	m, _ = pressCtrl(t, m, 'd')
+	if got := string(m.editor.Committed()); !contains(got, `"name":"db01"`) {
+		t.Errorf("node form committed %q, want the pasted name", got)
+	}
+
+	m.cur = newRoleKind()
+	m.openEditor(actionEdit, "web", []byte(`{"name":"web"}`))
+	m, _ = pressKey(t, m, tea.KeyEnter) // edit the "name" key
+	m, _ = step(t, m, tea.PasteMsg{Content: "space"})
+	m, _ = pressKey(t, m, tea.KeyEnter)
+	m, _ = pressCtrl(t, m, 'd')
+	if got := string(m.editor.Committed()); !contains(got, `"namespace": "web"`) {
+		t.Errorf("JSON editor committed %q, want the pasted key", got)
+	}
 }
