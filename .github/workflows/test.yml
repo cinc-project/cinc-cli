@@ -34,6 +34,41 @@ jobs:
       - name: Build
         run: go build ./apps/cinc
 
+  winrm:
+    # The runner is its own Windows host here. NTLM and its message encryption
+    # can't be tested against anything but Windows.
+    name: WinRM
+    runs-on: windows-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Turn WinRM on, with an account to log in as
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Enable-PSRemoting -SkipNetworkProfileCheck -Force
+          $cert = New-SelfSignedCertificate -DnsName localhost -CertStoreLocation Cert:\LocalMachine\My
+          # The runner image comes with an HTTPS listener for another name.
+          Get-ChildItem WSMan:\localhost\Listener | Where-Object { $_.Keys -contains 'Transport=HTTPS' } | Remove-Item -Recurse -Force
+          New-Item -Path WSMan:\localhost\Listener -Transport HTTPS -Address * -CertificateThumbPrint $cert.Thumbprint -Force | Out-Null
+          $password = 'Aa1!' + [guid]::NewGuid()
+          Write-Output "::add-mask::$password"
+          New-LocalUser -Name winrmtest -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
+          Add-LocalGroupMember -Group Administrators -Member winrmtest
+          Add-Content $env:GITHUB_ENV "CINC_TEST_WINRM_HOST=localhost"
+          Add-Content $env:GITHUB_ENV "CINC_TEST_WINRM_USER=winrmtest"
+          Add-Content $env:GITHUB_ENV "CINC_TEST_WINRM_PASSWORD=$password"
+
+      - name: Run the WinRM tests
+        run: go test -count=1 -v -run "WinRM|CincClient" ./cli/remote
+
   lint:
     name: Lint
     runs-on: ubuntu-latest

@@ -27,6 +27,7 @@ Manage nodes on the Cinc Server
 * [cinc node environment-set](cinc_node_environment-set.md)	 - Set a node's environment
 * [cinc node list](cinc_node_list.md)	 - List nodes on the server
 * [cinc node policy-set](cinc_node_policy-set.md)	 - Set a node's policy group and policy name
+* [cinc node run](cinc_node_run.md)	 - Run Cinc Client on nodes now
 * [cinc node run-list](cinc_node_run-list.md)	 - List, add, remove, or set a node's run list
 * [cinc node show](cinc_node_show.md)	 - Show a node
 * [cinc node ssh](cinc_node_ssh.md)	 - Run an SSH command on nodes

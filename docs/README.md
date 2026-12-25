@@ -75,7 +75,7 @@ noun-verb grammar described below.
     (`create`, `delete`, `edit`, `list`, `member add`, `member remove`, `show`)
   - [`cinc node`](commands/cinc_node.md): nodes
     (`bootstrap`, `create`, `delete`, `edit`, `list`, `policy-set`,
-    `run-list`, `show`, `ssh`, `status`, `tag`)
+    `run`, `run-list`, `show`, `ssh`, `status`, `tag`)
   - [`cinc org`](commands/cinc_org.md): organizations, their members and
     invitations (`create`, `delete`, `edit`, `list`, `show`, `member`, `invite`)
   - [`cinc policy`](commands/cinc_policy.md): Policyfile policies
@@ -241,6 +241,32 @@ the schedule from a cookbook instead, use the
 resource, which takes over the timer `--interval` made. The
 [cinc-server-ng guide](https://github.com/cinc-project/cinc-server-ng/blob/main/docs/INSTALL.md#6-manage-the-node)
 has a complete example.
+
+### Running Cinc Client now
+
+Nodes pick up changes at their next scheduled run. To apply them right away:
+
+```sh
+cinc node run web01 --ssh-user ubuntu
+cinc node run role:web --ssh-user ubuntu --why-run
+```
+
+Name the nodes, or give a search query. `--why-run` shows what would change
+without changing it.
+
+Windows nodes are reached over WinRM instead of SSH, and one command can do
+both. `cinc` goes by the platform each node reports, and only logs in to Windows
+nodes if you give it a user for them. Set the password in `CINC_WINRM_PASSWORD`,
+or `cinc` asks for it:
+
+```sh
+cinc node run win01 --winrm-user Administrator
+```
+
+WinRM works over port 5985 as Windows sets it up. Its messages are encrypted,
+but `cinc` can't check who the host is before it logs in, and an impostor can use
+the login to try to guess the password. On a network you don't trust, give the
+host an HTTPS listener and pass `--winrm-ssl`. Logins use NTLM; Kerberos isn't supported.
 
 ### Provisioning a new client identity
 

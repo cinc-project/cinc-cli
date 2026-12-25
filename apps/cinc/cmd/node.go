@@ -44,6 +44,7 @@ func newNodeCmd() *cobra.Command {
 	cmd.AddCommand(newNodeEditCmd())
 	cmd.AddCommand(newNodeDeleteCmd())
 	cmd.AddCommand(newNodeSSHCmd())
+	cmd.AddCommand(newNodeRunCmd())
 	cmd.AddCommand(newNodeBootstrapCmd())
 	cmd.AddCommand(newNodeRunListCmd())
 	cmd.AddCommand(newNodeTagCmd())
@@ -248,7 +249,7 @@ cinc node ssh 'web01 web02' uptime --ssh-user ubuntu --skip-search`,
 			} else {
 				printRemoteResults(cmd, results)
 			}
-			return remoteFailureError(results, format == printer.FormatJSON, unreachable, flags.attribute)
+			return remoteFailureError("node ssh", results, format == printer.FormatJSON, unreachable, flags.attribute)
 		},
 	}
 	addNodeSSHFlags(cmd, &flags)
@@ -797,27 +798,35 @@ func nodeSSHTargets(cmd *cobra.Command, query string, flags nodeSSHFlags) (targe
 		}
 		return targets, nil, nil
 	}
+	return searchTargets(cmd, query, expandNodeSSHQuery(query), flags.attribute)
+}
+
+// searchTargets returns the hosts of the nodes that the query expanded finds,
+// taking each one's address from attribute, and the names of the nodes that
+// don't have it. query is what the user typed. Name "platform" in also to
+// learn which hosts run Windows.
+func searchTargets(cmd *cobra.Command, query, expanded, attribute string, also ...string) (targets []remote.Target, unreachable []string, err error) {
 	c, err := resolveClient(cmd)
 	if err != nil {
 		return nil, nil, err
 	}
-	expanded := expandNodeSSHQuery(query)
 	var reasons []string
-	for node, err := range searchNodesPartial(cmd.Context(), c, expanded, flags.attribute) {
+	for node, err := range searchNodesPartial(cmd.Context(), c, expanded, append([]string{attribute}, also...)...) {
 		if err != nil {
 			return nil, nil, err
 		}
-		host, err := nodeSSHHost(node, flags.attribute)
+		host, err := nodeSSHHost(node, attribute)
 		if err != nil {
 			unreachable = append(unreachable, node.Name)
 			reasons = append(reasons, err.Error())
 			continue
 		}
-		targets = append(targets, remote.Target{Host: host})
+		platform, _ := node.Scalar("platform")
+		targets = append(targets, remote.Target{Host: host, Node: node.Name, Windows: platform == "windows"})
 	}
 	if len(targets) == 0 {
 		if len(unreachable) > 0 {
-			return nil, nil, unreachableNodesError(query, flags.attribute, reasons)
+			return nil, nil, unreachableNodesError(query, attribute, reasons)
 		}
 		return nil, nil, noHostsError(query, expanded)
 	}
@@ -1046,13 +1055,13 @@ To search one field instead, use field:value, such as role:web or name:web01. Se
 If %s is a host name rather than a search, add --skip-search to connect to it directly.`, query, expanded, prog, query)
 }
 
-// remoteFailureError summarizes a node ssh run. Each host's one-line error
+// remoteFailureError summarizes a node ssh or node run. Each host's one-line error
 // is already printed beside its output; this explains each kind of problem
 // once, naming the hosts it hit, so a fleet failing the same way doesn't
 // repeat the same explanation hundreds of times. unreachable names the
 // matched nodes skipped for having no usable attribute value; any of them
 // fails the run too.
-func remoteFailureError(results []remote.CommandResult, jsonOutput bool, unreachable []string, attribute string) error {
+func remoteFailureError(command string, results []remote.CommandResult, jsonOutput bool, unreachable []string, attribute string) error {
 	var (
 		failed, exited, skipped []string
 		reasons                 []string
@@ -1079,7 +1088,7 @@ func remoteFailureError(results []remote.CommandResult, jsonOutput bool, unreach
 	}
 	var b strings.Builder
 	if len(unreachable) > 0 {
-		fmt.Fprintf(&b, "node ssh skipped %s with no %s value to connect to: %s. %s", nodeCount(len(unreachable)), attribute, hostList(unreachable), pickAttributeHint)
+		fmt.Fprintf(&b, "%s skipped %s with no %s value to connect to: %s. %s", command, nodeCount(len(unreachable)), attribute, hostList(unreachable), pickAttributeHint)
 		if len(failed) == 0 {
 			fmt.Fprintf(&b, " The command ran on the %s that had one.", hostCount(len(results)))
 			return errors.New(remote.SanitizeText(b.String()))
@@ -1090,7 +1099,7 @@ func remoteFailureError(results []remote.CommandResult, jsonOutput bool, unreach
 	if jsonOutput {
 		where = "Each host's result is in the JSON above."
 	}
-	fmt.Fprintf(&b, "node ssh failed on %d of %s: %s. %s", len(failed), hostCount(len(results)), hostList(failed), where)
+	fmt.Fprintf(&b, "%s failed on %d of %s: %s. %s", command, len(failed), hostCount(len(results)), hostList(failed), where)
 	for _, reason := range reasons {
 		hit := byReason[reason]
 		first := hit[0]

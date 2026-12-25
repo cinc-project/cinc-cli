@@ -31,6 +31,10 @@ var sshConfigGet = sshconfig.GetStrict
 // Target identifies one remote host.
 type Target struct {
 	Host string `json:"host"`
+	// Node is the name of the node the host was found from, if any.
+	Node string `json:"-"`
+	// Windows is whether the host runs Windows, as far as we know.
+	Windows bool `json:"-"`
 }
 
 // SSHOptions configures native SSH connections.
