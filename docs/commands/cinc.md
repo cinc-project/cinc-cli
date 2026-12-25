@@ -30,6 +30,7 @@ cinc [flags]
 * [cinc policy-group](cinc_policy-group.md)	 - Manage policy groups on the Cinc Server
 * [cinc role](cinc_role.md)	 - Manage roles on the Cinc Server
 * [cinc search](cinc_search.md)	 - Search the Cinc Server
+* [cinc server](cinc_server.md)	 - Set up a Cinc Server
 * [cinc server-admin](cinc_server-admin.md)	 - Manage who can administer the whole Cinc Server
 * [cinc supermarket](cinc_supermarket.md)	 - Manage cookbooks on Chef Supermarket
 * [cinc user](cinc_user.md)	 - Manage users on the Cinc Server

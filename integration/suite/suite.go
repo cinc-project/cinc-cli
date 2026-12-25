@@ -81,6 +81,7 @@ type family struct {
 func families() []family {
 	return []family{
 		nodeFamily,
+		serverFamily,
 		searchFamily,
 		roleFamily,
 		environmentFamily,
