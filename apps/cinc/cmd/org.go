@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -8,8 +9,10 @@ import (
 	cinc "github.com/cinc-project/cinc-api"
 	"github.com/spf13/cobra"
 
+	"github.com/cinc-project/cinc-cli/cli/config"
 	"github.com/cinc-project/cinc-cli/cli/printer"
 	"github.com/cinc-project/cinc-cli/cli/progname"
+	"github.com/cinc-project/cinc-cli/cli/remote"
 )
 
 // newOrgCmd builds the `cinc org` command group, the cinc equivalent of
@@ -37,7 +40,8 @@ such an identity to use them.
 The member and invite subgroups are organization-scoped: they act on whichever
 org the current profile's server URL points at. knife takes the org as an
 explicit argument; cinc derives it from your profile instead, so to manage a
-different org, switch profiles with --profile.`,
+different org, switch profiles with --profile. The exceptions are "invite accept"
+and "invite decline", which answer an invitation you were sent.`,
 	}
 	cmd.AddCommand(newOrgListCmd())
 	cmd.AddCommand(newOrgShowCmd())
@@ -372,16 +376,22 @@ cinc org member remove alice`,
 func newOrgInviteCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "invite",
-		Short: "List, create, or rescind invitations for the current org",
-		Long: `Manage pending invitations for the organization your profile points at.
+		Short: "Invite users to an org, or answer an invitation to one",
+		Long: `Invite users to an organization, or answer an invitation you were sent.
 
-Like the member subgroup, these verbs are organization-scoped: they act on
-whichever org the current profile's server URL targets. To manage a different
-org, switch profiles with --profile.`,
+An admin of an organization uses list, create, and rescind. Like the member
+subgroup, these act on whichever org the current profile's server URL targets.
+To manage a different org, switch profiles with --profile.
+
+The invited user uses accept and decline, and "list --mine" to see every
+invitation they have. These work for any org on the server, whichever one the
+profile points at, since you can't use an org's profile before you're in it.`,
 	}
 	cmd.AddCommand(newOrgInviteListCmd())
 	cmd.AddCommand(newOrgInviteCreateCmd())
 	cmd.AddCommand(newOrgInviteRescindCmd())
+	cmd.AddCommand(newOrgInviteAcceptCmd())
+	cmd.AddCommand(newOrgInviteDeclineCmd())
 	return cmd
 }
 
@@ -390,11 +400,15 @@ org, switch profiles with --profile.`,
 // visible — `printer.Value` gives a JSON array under --format json and pretty
 // JSON for humans.
 func newOrgInviteListCmd() *cobra.Command {
-	return &cobra.Command{
+	var mine bool
+	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List pending invitations for the current org",
+		Short: "List pending invitations for the current org, or your own",
 		Example: `List the pending invitations for the org your profile points at.
-cinc org invite list`,
+cinc org invite list
+
+List the invitations you've been sent, to any org.
+cinc org invite list --mine`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			format, err := resolveFormat(cmd)
@@ -405,7 +419,16 @@ cinc org invite list`,
 			if err != nil {
 				return err
 			}
-			invites, _, err := c.Associations.ListInvites(cmd.Context())
+			var invites []cinc.Invitation
+			if mine {
+				var profile config.Profile
+				if profile, err = resolveProfile(cmd); err != nil {
+					return err
+				}
+				invites, _, err = c.Associations.ListUserInvites(cmd.Context(), profile.ClientName)
+			} else {
+				invites, _, err = c.Associations.ListInvites(cmd.Context())
+			}
 			if err != nil {
 				return err
 			}
@@ -415,6 +438,8 @@ cinc org invite list`,
 			return printer.New(cmd.OutOrStdout(), format).Value(invites)
 		},
 	}
+	cmd.Flags().BoolVar(&mine, "mine", false, "list the invitations you've been sent, to any org, instead of the current org's")
+	return cmd
 }
 
 // newOrgInviteCreateCmd builds `cinc org invite create <user>`.
@@ -434,7 +459,7 @@ cinc org invite create carol`,
 			if _, _, err := c.Associations.Invite(cmd.Context(), user); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Invited %q to organization %q\n", user, c.Org())
+			fmt.Fprintf(cmd.OutOrStdout(), "Invited %q to organization %q\nTo join, they run: %s org invite accept %s\n", user, c.Org(), progname.Get(), c.Org())
 			return nil
 		},
 	}
@@ -465,4 +490,107 @@ cinc org invite rescind acme-carol`,
 			return nil
 		},
 	}
+}
+
+// newOrgInviteAcceptCmd builds `cinc org invite accept [org]`, the invited
+// user's side of `org invite create`.
+func newOrgInviteAcceptCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "accept [org]",
+		Short: "Accept an invitation to join an org",
+		Long: `Accept an invitation you've been sent, and become a member of the org.
+
+Name the org if you have invitations to more than one. You don't need to be in
+an org to use this, so your profile can already point at the org you're joining.`,
+		Example: `Accept the only invitation you have.
+cinc org invite accept
+
+Accept the invitation to one org of several.
+cinc org invite accept acme`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return answerInvite(cmd, argAt(args, 0), (*cinc.AssociationsService).AcceptInvite,
+				func(c *cinc.Client, org string) string {
+					msg := fmt.Sprintf("You're now a member of organization %q\n", org)
+					if c.Org() != org {
+						msg += fmt.Sprintf("To work in it, use a profile whose server URL ends in /organizations/%s\n", org)
+					}
+					return msg
+				})
+		},
+	}
+}
+
+// newOrgInviteDeclineCmd builds `cinc org invite decline [org]`.
+func newOrgInviteDeclineCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "decline [org]",
+		Short: "Decline an invitation to join an org",
+		Long: `Decline an invitation you've been sent. If you change your mind, an admin of
+the org has to invite you again.
+
+Name the org if you have invitations to more than one.`,
+		Example: `Decline the invitation to an org.
+cinc org invite decline acme`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return answerInvite(cmd, argAt(args, 0), (*cinc.AssociationsService).RejectInvite,
+				func(_ *cinc.Client, org string) string {
+					return fmt.Sprintf("Declined the invitation to organization %q\n", org)
+				})
+		},
+	}
+}
+
+// answerInvite answers the profile user's invitation to org, or, if org is
+// empty, the only invitation they have. org can also be the invitation's id.
+func answerInvite(cmd *cobra.Command, org string,
+	answer func(*cinc.AssociationsService, context.Context, string, string) (*cinc.Response, error),
+	done func(c *cinc.Client, org string) string,
+) error {
+	format, err := resolveFormat(cmd)
+	if err != nil {
+		return err
+	}
+	c, err := resolveClient(cmd)
+	if err != nil {
+		return err
+	}
+	profile, err := resolveProfile(cmd)
+	if err != nil {
+		return err
+	}
+	user := profile.ClientName
+	invites, _, err := c.Associations.ListUserInvites(cmd.Context(), user)
+	if err != nil {
+		return err
+	}
+	invite, err := pickInvite(invites, user, org, cmd.CommandPath())
+	if err != nil {
+		return err
+	}
+	if _, err := answer(c.Associations, cmd.Context(), user, invite.ID); err != nil {
+		return err
+	}
+	return reportResult(cmd, format, invite, "%s", done(c, invite.OrgName))
+}
+
+func pickInvite(invites []cinc.Invitation, user, org, command string) (cinc.Invitation, error) {
+	if len(invites) == 0 {
+		return cinc.Invitation{}, fmt.Errorf("%q has no pending invitations on this server. Ask an admin of the organization to invite you with `%s org invite create %s`.", user, progname.Get(), user)
+	}
+	if org == "" && len(invites) == 1 {
+		return invites[0], nil
+	}
+	var orgs []string
+	for _, invite := range invites {
+		if org != "" && (invite.OrgName == org || invite.ID == org) {
+			return invite, nil
+		}
+		orgs = append(orgs, invite.OrgName)
+	}
+	if org == "" {
+		return cinc.Invitation{}, fmt.Errorf("you have invitations to %s, so say which one you mean: `%s <org>`.", remote.JoinWords(orgs), command)
+	}
+	return cinc.Invitation{}, fmt.Errorf("you don't have an invitation to organization %q. The ones you have are to %s.", org, remote.JoinWords(orgs))
 }

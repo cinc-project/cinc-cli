@@ -14,7 +14,8 @@ such an identity to use them.
 The member and invite subgroups are organization-scoped: they act on whichever
 org the current profile's server URL points at. knife takes the org as an
 explicit argument; cinc derives it from your profile instead, so to manage a
-different org, switch profiles with --profile.
+different org, switch profiles with --profile. The exceptions are "invite accept"
+and "invite decline", which answer an invitation you were sent.
 
 ### Options
 
@@ -37,7 +38,7 @@ different org, switch profiles with --profile.
 * [cinc org create](cinc_org_create.md)	 - Create an organization on the server
 * [cinc org delete](cinc_org_delete.md)	 - Delete an organization from the server
 * [cinc org edit](cinc_org_edit.md)	 - Edit an organization on the server
-* [cinc org invite](cinc_org_invite.md)	 - List, create, or rescind invitations for the current org
+* [cinc org invite](cinc_org_invite.md)	 - Invite users to an org, or answer an invitation to one
 * [cinc org list](cinc_org_list.md)	 - List organizations on the server
 * [cinc org member](cinc_org_member.md)	 - List, add, or remove members of the current org
 * [cinc org show](cinc_org_show.md)	 - Show an organization
