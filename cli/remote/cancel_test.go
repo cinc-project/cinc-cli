@@ -117,7 +117,8 @@ func TestBootstrapExecCleansUpWhenSignaled(t *testing.T) {
 	dir := t.TempDir()
 	cmd := exec.Command("sh", "-c", BootstrapExec)
 	cmd.Env = append(os.Environ(), "TMPDIR="+dir)
-	cmd.Stdin = strings.NewReader("echo started; sleep 30; echo carried on\n")
+	// The child says that it started, so the signal can't come before it does.
+	cmd.Stdin = strings.NewReader("sh -c \"echo started; exec sleep 30\"; echo carried on\n")
 	ownProcessGroup(cmd)
 	var stdout bytes.Buffer
 	pipe, err := cmd.StdoutPipe()
