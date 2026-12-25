@@ -102,7 +102,19 @@ func ValidateBootstrapOptions(opts BootstrapOptions) error {
 // commands, so none of them can swallow the rest of the script. The command
 // is single-quoted for the login shell and uses no syntax of its own, so it
 // works the same whether that shell is sh, bash, zsh, fish or csh.
-const BootstrapExec = `sh -c 'umask 077; f=$(mktemp) || exit 1; trap "rm -f \"$f\"" EXIT; trap "exit 143" HUP INT TERM; cat >"$f" && sh "$f"'`
+const BootstrapExec = `sh -c 'umask 077; as=; ` + runStdin + `'`
+
+// runStdin is the part of BootstrapExec and ServerExec that saves stdin to a file
+// and runs it, with $as in front.
+//
+// sshd signals the whole process group, but it can't signal what runs as root
+// through sudo, so on a signal this does that, with sudo. The script runs in the
+// background because a shell sees to a signal only when nothing is running in the
+// foreground.
+const runStdin = `f=$(mktemp) || exit 1; trap "rm -f \"$f\"" EXIT; ` +
+	`stop() { trap "" HUP INT TERM; g=$(ps -o pgid= -p $$ 2>/dev/null || cut -d" " -f5 /proc/$$/stat); ` +
+	`sudo -n kill -s TERM -- -$((g)) >/dev/null 2>&1; wait; exit 143; }; ` +
+	`trap stop HUP INT TERM; cat >"$f" && { $as sh "$f" </dev/null & wait $!; }`
 
 // stepMarker starts the lines the bootstrap script prints to say what it is
 // about to do.
