@@ -23,7 +23,8 @@ know it by another one, pass that with --server-name.
 
 The user's private key is made on this machine, and saved as ~/.cinc/<user>.pem.
 The server gets a self-signed certificate. We fetch it over SSH and trust it here,
-so there's nothing to compare.
+so there's nothing to compare. With --no-host-key-verify, SSH doesn't prove
+that, so we ask you first.
 
 If something fails, fix it and run the same command again. It carries on from
 where it stopped.

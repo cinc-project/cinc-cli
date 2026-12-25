@@ -79,7 +79,8 @@ know it by another one, pass that with --server-name.
 
 The user's private key is made on this machine, and saved as ~/.cinc/<user>.pem.
 The server gets a self-signed certificate. We fetch it over SSH and trust it here,
-so there's nothing to compare.
+so there's nothing to compare. With --no-host-key-verify, SSH doesn't prove
+that, so we ask you first.
 
 If something fails, fix it and run the same command again. It carries on from
 where it stopped.`,
@@ -204,7 +205,7 @@ func runServerCreate(cmd *cobra.Command, host string, flags *serverCreateFlags) 
 		return serverScriptError(scriptCtx, "setting up the server", shown, result)
 	}
 
-	c, err := connectNew(cmd, cfgPath, profileName, remote.ServerCertificate(result.Stdout))
+	c, err := connectNew(cmd, reader, cfgPath, profileName, remote.ServerCertificate(result.Stdout), sshOpts.VerifyHost)
 	if err != nil {
 		return err
 	}
@@ -331,6 +332,9 @@ func newServerProfile(cmd *cobra.Command, name string, flags *serverCreateFlags)
 	if err != nil {
 		return p, "", false, err
 	}
+	if config.IsKeyContents(keyPath) {
+		return p, "", false, errors.New("--key-file has to be a path to save the new user's private key to, not a key. We haven't changed anything.")
+	}
 	if p, err = config.NewProfile(cinc.FormatServerURL(remote.ServerURL(name), flags.org), flags.orgUser, keyPath, "", ""); err != nil {
 		return p, "", false, err
 	}
@@ -345,10 +349,17 @@ func newServerProfile(cmd *cobra.Command, name string, flags *serverCreateFlags)
 			if old.ServerURL != p.ServerURL || old.Org != p.Org || old.ClientName != p.ClientName {
 				return p, "", false, fmt.Errorf("you already have a profile named %q in %s, and it's for something else. Pick a name for the new server's with --profile, such as --profile %s. We haven't changed anything.", profileName, cfgPath, flags.org)
 			}
-			if flags.keyFile == "" {
-				p.KeyPath = old.KeyPath
+			if config.IsKeyContents(old.KeyPath) {
+				return p, "", false, fmt.Errorf("your profile %q in %s has the private key itself as its client_key. Save the key to a file and set client_key to its path, or pick another name for the new server's profile with --profile. We haven't changed anything.", profileName, cfgPath)
 			}
-			ours = p.KeyPath == old.KeyPath
+			oldKey, err := old.ResolveKeyPath(old.KeyPath)
+			if err != nil {
+				return p, "", false, err
+			}
+			if flags.keyFile == "" && oldKey != "" {
+				p.KeyPath = oldKey
+			}
+			ours = p.KeyPath == oldKey
 		}
 	}
 	// The key goes to the new server, so it can't be one that another trusts.
@@ -486,8 +497,9 @@ func serverUserKey(path string, ours bool) (string, error) {
 
 // connectToNewServer checks that the new profile works from here. certPEM is
 // the server's certificate as SSH brought it, so if that's what the server
-// shows us, there's no need to ask whether to trust it.
-func connectToNewServer(cmd *cobra.Command, cfgPath, profileName, certPEM string) (*cinc.Client, error) {
+// shows us, there's no need to ask whether to trust it. That takes hostVerified:
+// if SSH didn't check the host's key, the certificate could be anyone's.
+func connectToNewServer(cmd *cobra.Command, reader *bufio.Reader, cfgPath, profileName, certPEM string, hostVerified bool) (*cinc.Client, error) {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		return nil, err
@@ -508,6 +520,11 @@ func connectToNewServer(cmd *cobra.Command, cfgPath, profileName, certPEM string
 		case block == nil || !bytes.Equal(block.Bytes, untrusted.Cert.Raw):
 			return nil, fmt.Errorf("%s, but something else answers at %s: its certificate isn't the one on the host. Check that the name leads to the host, or pass the right one with --server-name", saved, p.ServerURL)
 		}
+		if !hostVerified {
+			if err := trustUnverified(cmd, reader, untrusted, saved); err != nil {
+				return nil, err
+			}
+		}
 		if err := untrusted.Save(); err != nil {
 			return nil, err
 		}
@@ -523,4 +540,19 @@ func connectToNewServer(cmd *cobra.Command, cfgPath, profileName, certPEM string
 		return nil, fmt.Errorf("%s, but the server didn't accept our first request: %w", saved, err)
 	}
 	return c, nil
+}
+
+// trustUnverified asks whether to trust the certificate of a server whose SSH
+// host key wasn't checked, and returns an error unless the answer is yes.
+func trustUnverified(cmd *cobra.Command, reader *bufio.Reader, u *client.UntrustedCert, saved string) error {
+	if stdinIsTTY() {
+		out := cmd.ErrOrStderr()
+		describeUntrusted(out, u)
+		answer, err := promptNoDefault(reader, out, fmt.Sprintf("Trust this certificate for %s? [y/N]", u.Host))
+		fmt.Fprintln(out)
+		if a := strings.ToLower(answer); err == nil && (a == "y" || a == "yes") {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s, but we haven't trusted the server's certificate (SHA256 fingerprint %s). With --no-host-key-verify, we can't tell that it's really your server's. Add the host to your known_hosts file and run the same command again without --no-host-key-verify, or run it in a terminal to look at the certificate and trust it", saved, u.Fingerprint())
 }

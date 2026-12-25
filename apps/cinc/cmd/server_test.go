@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bufio"
 	"context"
 	"encoding/pem"
 	"errors"
@@ -63,7 +64,9 @@ func serverCreateSetup(t *testing.T, consoleErr error) (*scriptedRunner, string)
 		}
 		return []string{"10.0.0.5"}, nil
 	}
-	connectNew = func(*cobra.Command, string, string, string) (*cinc.Client, error) { return nil, nil }
+	connectNew = func(*cobra.Command, *bufio.Reader, string, string, string, bool) (*cinc.Client, error) {
+		return nil, nil
+	}
 	return r, t.TempDir()
 }
 
@@ -197,6 +200,40 @@ func TestServerCreateKeepsWhatIsThere(t *testing.T) {
 			t.Error("something ran on the host")
 		}
 	})
+	const profile = "[default]\nchef_server_url = \"https://chef.example.com/organizations/myorg\"\nclient_name = \"alice\"\nclient_key = "
+	t.Run("key in the profile", func(t *testing.T) {
+		r, dir := serverCreateSetup(t, nil)
+		if err := os.WriteFile(filepath.Join(dir, "credentials"), []byte(profile+"\"\"\"-----BEGIN PRIVATE KEY-----\nSECRET\n\"\"\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := serverCreate(t, dir, args...)
+		wantErrMentions(t, err, "client_key", "--profile")
+		if err != nil && strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("the error shows the key: %v", err)
+		}
+		if len(r.scripts) > 0 {
+			t.Error("something ran on the host")
+		}
+	})
+	t.Run("key beside the profile", func(t *testing.T) {
+		r, dir := serverCreateSetup(t, nil)
+		private, _, err := cinc.GenerateKeyPair()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(
+			os.WriteFile(filepath.Join(dir, "credentials"), []byte(profile+"\"alice.pem\"\n"), 0o600),
+			os.WriteFile(filepath.Join(dir, "alice.pem"), []byte(private), 0o600),
+		); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := serverCreate(t, dir, args...); err != nil {
+			t.Fatal(err)
+		}
+		if len(r.scripts) != 2 || !strings.Contains(r.scripts[1], strings.TrimSpace(private)) {
+			t.Error("the profile's key wasn't used")
+		}
+	})
 }
 
 // A certificate is only trusted without asking if it's the one SSH brought.
@@ -211,12 +248,18 @@ func TestConnectToNewServer(t *testing.T) {
 	defer srv.Close()
 	own := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
 	for name, tc := range map[string]struct {
-		cert string
-		want string
+		cert       string
+		unverified bool
+		answer     string // on a terminal, unless it's empty
+		want       string
 	}{
-		"the same certificate": {own, ""},
-		"another one":          {strings.Replace(own, "MII", "MIJ", 1), "something else answers"},
-		"none":                 {"", "something else answers"},
+		"the same certificate": {cert: own},
+		"another one":          {cert: strings.Replace(own, "MII", "MIJ", 1), want: "something else answers"},
+		"none":                 {want: "something else answers"},
+		"unverified host":      {cert: own, unverified: true, want: "--no-host-key-verify"},
+		"unverified, said no":  {cert: own, unverified: true, answer: "n\n", want: "haven't trusted"},
+		"unverified, said yes": {cert: own, unverified: true, answer: "y\n"},
+		"unverified, mismatch": {unverified: true, answer: "y\n", want: "something else answers"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
@@ -238,7 +281,10 @@ func TestConnectToNewServer(t *testing.T) {
 			}
 			cmd := newRootCmd()
 			cmd.SetContext(context.Background())
-			_, err = connectToNewServer(cmd, cfg, "default", tc.cert)
+			oldTTY := stdinIsTTY
+			stdinIsTTY = func() bool { return tc.answer != "" }
+			defer func() { stdinIsTTY = oldTTY }()
+			_, err = connectToNewServer(cmd, bufio.NewReader(strings.NewReader(tc.answer)), cfg, "default", tc.cert, !tc.unverified)
 			if tc.want == "" && err != nil {
 				t.Error(err)
 			} else if tc.want != "" {
