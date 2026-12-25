@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	cinc "github.com/cinc-project/cinc-api"
@@ -291,6 +292,10 @@ A user can only work in the organizations they belong to. Ask an admin of %q to 
 			e.s.org, e.cmd("org member add "+e.actorArg("<user>")), e.cmd("org invite create "+e.actorArg("<user>")), e.profile())
 	}
 
+	if msg, ok := e.serverWideForbidden(); ok {
+		return msg
+	}
+
 	perm := permFor(e.er.Method)
 	if m := missingPerm.FindStringSubmatch(msg); m != nil {
 		perm = m[1]
@@ -319,6 +324,55 @@ A user can only work in the organizations they belong to. Ask an admin of %q to 
 
 The server knows who you are; it's the permissions that stop you. Each object has an access list (ACL) saying who may create, read, update, delete, or grant on it. %s`,
 		e.who(), action, e.said(), steps)
+}
+
+// serverWideForbidden explains a 403 on what belongs to the server rather than
+// to an organization: users, and organizations themselves. An organization
+// admin can't grant access to those, so sending the user to one is no help.
+func (e responseExplainer) serverWideForbidden() (string, bool) {
+	path, _, _ := strings.Cut(e.er.Path, "?")
+	segs := strings.Split(strings.Trim(path, "/"), "/")
+	read := e.er.Method == "GET" || e.er.Method == "HEAD"
+	const (
+		superuser        = "the server's superuser (pivotal)"
+		superuserOrAdmin = superuser + " or a server admin"
+	)
+	var action, who, also string
+	switch {
+	case segs[0] == "users":
+		who = superuserOrAdmin
+		if slices.Contains(segs, "_acl") {
+			who = superuser
+		}
+		if len(segs) > 1 {
+			also = " Without that, you can only manage your own account."
+		}
+	case segs[0] == "organizations" && len(segs) == 1:
+		who, also = superuser, " On cinc-server-ng, a server admin can do it too."
+	case segs[0] == "organizations" && len(segs) == 2 && !read:
+		who, also = superuser, " On Chef Infra Server and Cinc Server, an admin of the organization can do it too."
+	case segs[0] == "organizations" && len(segs) == 3 && segs[2] == "users" && e.er.Method == "POST":
+		action = fmt.Sprintf("add members to organization %q without inviting them", e.s.org)
+		who, also = superuser, fmt.Sprintf(" An admin of the organization can invite a user instead, with %s.", e.cmd("org invite create <user>"))
+	default:
+		return "", false
+	}
+	if action == "" {
+		named := e.s.name != ""
+		what := e.s.plural
+		if named {
+			what = e.s.phrase()
+		} else if what == "" {
+			what = segs[0]
+		}
+		action = verbFor(e.er.Method, named) + " " + what
+	}
+	return fmt.Sprintf(`%s isn't allowed to %s%s.
+
+%s
+
+The server knows who you are, but this takes %s.%s If you have a profile for one of them, add --profile <name> to use it. Otherwise, ask whoever runs the server.`,
+		e.who(), action, e.on(), e.said(), who, also), true
 }
 
 func (e responseExplainer) notFound() string {
