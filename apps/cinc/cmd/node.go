@@ -10,9 +10,12 @@ import (
 	"iter"
 	"maps"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -291,8 +294,9 @@ and ask whether to trust it; without a terminal to ask on, it has to be there
 already. The host needs curl, and has to let the SSH user run sudo without a
 password.
 
-We check all of that before changing anything, and if the install fails we remove
-the client we registered, so you can run the same command again.
+We check all of that before changing anything. If the install fails, or you
+interrupt it with Ctrl-C, we remove the client we registered, so you can run the
+same command again.
 
 We say what each step is as it starts. Pass --verbose to follow everything the
 host prints, including the first Cinc Client run.
@@ -362,6 +366,7 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]
 			// Everything that can be checked is checked before the client is
 			// created, so most failures have nothing to clean up.
 			var c *cinc.Client
+			scriptCtx, errOut := cmd.Context(), &lockedWriter{w: cmd.ErrOrStderr()}
 			if err := remote.ValidateBootstrapOptions(bootstrapOpts); err != nil {
 				return err
 			}
@@ -375,7 +380,7 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]
 				// Most bootstraps that fail do so because of the host, so find
 				// out before the server knows anything about this one.
 				fmt.Fprintf(cmd.ErrOrStderr(), "%s: Connecting\n", remote.SanitizeLine(target))
-				result, err := runOnNewHost(cmd, reader, target, remote.BootstrapCheck(flags.sudo), bootstrapSSHOptions(flags))
+				result, err := runOnNewHost(cmd.Context(), cmd, reader, target, remote.BootstrapCheck(flags.sudo), bootstrapSSHOptions(flags))
 				if err != nil {
 					return err
 				}
@@ -389,7 +394,15 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]
 				bootstrapOpts.ClientKeyPEM = privateKey
 				req := &cinc.APIClient{Name: flags.nodeName}
 				req.PublicKey = publicKey
+				ctx, done := interruptible(cmd.Context(), errOut, target)
+				defer done()
+				scriptCtx = ctx
+				// Not cut short by an interrupt: without the server's answer
+				// we couldn't tell our client from one that was there before.
 				if _, _, err := c.Clients.Create(cmd.Context(), req); err != nil {
+					if errors.Is(err, cinc.ErrConflict) {
+						return bootstrapClientExistsError(flags.nodeName)
+					}
 					return err
 				}
 			} else {
@@ -407,13 +420,17 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]
 			// stdin; see remote.BootstrapExec.
 			sshOpts := bootstrapSSHOptions(flags)
 			sshOpts.Stdin = []byte(bootstrapCommand)
-			sshOpts.OnOutput = bootstrapProgress(cmd.ErrOrStderr(), target, flags.verbose)
-			result, err := runOnNewHost(cmd, reader, target, remote.BootstrapExec, sshOpts)
+			sshOpts.OnOutput = bootstrapProgress(errOut, target, flags.verbose)
+			result, err := runOnNewHost(scriptCtx, cmd, reader, target, remote.BootstrapExec, sshOpts)
 			if err != nil {
 				return err
 			}
 			if result.ExitCode != 0 {
-				cleanup := cleanUpBootstrap(cmd.Context(), c, flags.nodeName, result)
+				interrupted := scriptCtx.Err() != nil
+				cleanup := cleanUpBootstrap(cmd.Context(), c, flags.nodeName, result, interrupted)
+				if interrupted {
+					return bootstrapInterruptedError(target, flags.nodeName, result, cleanup)
+				}
 				return bootstrapFailedError(target, flags.nodeName, result, cleanup)
 			}
 			if format == printer.FormatJSON {
@@ -453,8 +470,8 @@ func bootstrapSSHOptions(flags nodeBootstrapFlags) remote.SSHOptions {
 // brand new, so if known_hosts doesn't list it and there's a terminal, it
 // shows the host's key and asks whether to trust it. The question comes
 // between two connections: sshd would hang up on one left waiting for it.
-func runOnNewHost(cmd *cobra.Command, reader *bufio.Reader, target, command string, opts remote.SSHOptions) (remote.CommandResult, error) {
-	result := nodeRemoteRunner.Run(cmd.Context(), remote.Target{Host: target}, command, opts)
+func runOnNewHost(ctx context.Context, cmd *cobra.Command, reader *bufio.Reader, target, command string, opts remote.SSHOptions) (remote.CommandResult, error) {
+	result := nodeRemoteRunner.Run(ctx, remote.Target{Host: target}, command, opts)
 	key := result.UnknownHostKey
 	if key == nil || !stdinIsTTY() {
 		return result, nil
@@ -481,7 +498,42 @@ same fingerprint on the host, for example from its console:
 	if err := key.Trust(); err != nil {
 		return result, err
 	}
-	return nodeRemoteRunner.Run(cmd.Context(), remote.Target{Host: target}, command, opts), nil
+	return nodeRemoteRunner.Run(ctx, remote.Target{Host: target}, command, opts), nil
+}
+
+// interruptible returns a context that ends when the user interrupts the
+// command or closes the terminal, for a step that has to be undone then. The
+// first signal says on out that we're stopping; a second one quits at once.
+// Call done when the step is over.
+func interruptible(parent context.Context, out io.Writer, target string) (ctx context.Context, done func()) {
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
+	// Under nohup, closing the terminal isn't meant to stop anything.
+	signals = slices.DeleteFunc(signals, signal.Ignored)
+	ctx, release := signal.NotifyContext(parent, signals...)
+	told := make(chan struct{})
+	untell := context.AfterFunc(ctx, func() {
+		defer close(told)
+		release()
+		fmt.Fprintf(out, "%s: Stopping, and removing the client we registered. Interrupt again to quit without that.\n", remote.SanitizeLine(target))
+	})
+	return ctx, func() {
+		if !untell() {
+			<-told
+		}
+		release()
+	}
+}
+
+// lockedWriter is a writer that several goroutines can share.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // shortDuration writes d without the zero units Duration.String adds: 30m
@@ -1138,12 +1190,46 @@ const (
 	clientUnknown
 )
 
-// cleanUpBootstrap deletes the client a failed bootstrap registered, unless
-// the host may have a use for it.
-func cleanUpBootstrap(ctx context.Context, c *cinc.Client, nodeName string, result remote.CommandResult) bootstrapCleanup {
+// bootstrapClientExistsError explains that the node's client is there already,
+// which for bootstrap usually means an earlier one got partway.
+func bootstrapClientExistsError(nodeName string) error {
+	return errors.New(remote.SanitizeText(fmt.Sprintf(`there's already a client named %q on your Cinc Server, so the host may be set up already. We haven't changed anything on it.
+
+If the client is left over from an earlier try, delete it and run the same command again:
+  %s client delete %s
+If it belongs to another machine, pick a different name with --node-name.`, nodeName, progname.Get(), remote.QuoteArg(nodeName))))
+}
+
+// bootstrapInterruptedError says what an interrupted bootstrap left behind.
+func bootstrapInterruptedError(target, nodeName string, result remote.CommandResult, cleanup bootstrapCleanup) error {
+	prog, target, name := progname.Get(), remote.SanitizeLine(target), remote.QuoteArg(nodeName)
+	msg := fmt.Sprintf("the bootstrap of %s was interrupted.", target)
+	switch cleanup {
+	case clientRemoved:
+		msg += " We removed the client we'd registered for it on your Cinc Server, so you can run the same command again."
+	case clientInUse:
+		msg += fmt.Sprintf(` The node had already registered, so we left %q on your Cinc Server. To finish its first run, run this on the host:
+  sudo cinc-client -j /etc/cinc/first-boot.json
+To start over instead, delete the node and its client, then bootstrap again:
+  %s node delete %s
+  %s client delete %s`, nodeName, prog, name, prog, name)
+	default:
+		msg += fmt.Sprintf(` We couldn't remove the client we'd registered for it on your Cinc Server, and a retry fails while it exists, so delete it first:
+  %s client delete %s`, prog, name)
+	}
+	if result.MayBeRunning {
+		msg += fmt.Sprintf("\n\n%s hasn't confirmed that it stopped, so the step it was on may still be finishing there. Give it a minute before you try again.", target)
+	}
+	return errors.New(remote.SanitizeText(msg))
+}
+
+// cleanUpBootstrap deletes the client a failed or interrupted bootstrap
+// registered, unless the host may have a use for it. After an interrupt the
+// user doesn't want the host to go on, so only a saved node keeps its client.
+func cleanUpBootstrap(ctx context.Context, c *cinc.Client, nodeName string, result remote.CommandResult, interrupted bool) bootstrapCleanup {
 	// A Reason means the script never started, so there's no node to find.
 	if result.Reason == "" {
-		if !scriptExited(result) {
+		if !interrupted && !scriptExited(result) {
 			return clientUnknown
 		}
 		_, _, err := c.Nodes.Get(ctx, nodeName)

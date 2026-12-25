@@ -95,12 +95,14 @@ func ValidateBootstrapOptions(opts BootstrapOptions) error {
 // private key.
 //
 // It saves stdin to a file only the login user can read, runs that file with
-// sh, and removes it on exit, keeping the script's exit status. Running a
+// sh, and removes it on exit, keeping the script's exit status. A signal goes
+// to the script as well, which ends it, and then to the trap: without one, the
+// shell would die without removing the file. Running a
 // file rather than `sh -s` leaves stdin at EOF for the script's own
 // commands, so none of them can swallow the rest of the script. The command
 // is single-quoted for the login shell and uses no syntax of its own, so it
 // works the same whether that shell is sh, bash, zsh, fish or csh.
-const BootstrapExec = `sh -c 'umask 077; f=$(mktemp) || exit 1; trap "rm -f \"$f\"" EXIT; cat >"$f" && sh "$f"'`
+const BootstrapExec = `sh -c 'umask 077; f=$(mktemp) || exit 1; trap "rm -f \"$f\"" EXIT; trap "exit 143" HUP INT TERM; cat >"$f" && sh "$f"'`
 
 // stepMarker starts the lines the bootstrap script prints to say what it is
 // about to do.

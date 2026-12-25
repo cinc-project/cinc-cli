@@ -15,7 +15,7 @@ import (
 
 // sshServer is an in-process SSH server that accepts user "tester" with
 // password "secret", records each exec request's command and stdin, and answers
-// with a fixed output and exit status 0, unless failNextBootstrap is set. It
+// with a fixed output and exit status 0, unless failNextBootstrap or hang is set. It
 // stands in for a node, so node ssh and node bootstrap run end to end without a
 // real host.
 type sshServer struct {
@@ -27,6 +27,9 @@ type sshServer struct {
 	stdins   []string
 	// failNextBootstrap makes the next bootstrap script exit with status 1.
 	failNextBootstrap bool
+	// hang, when set, gets a value when a bootstrap script starts, and the
+	// script then runs until a signal ends it.
+	hang chan struct{}
 }
 
 // failNext makes the next bootstrap script exit with status 1.
@@ -140,6 +143,15 @@ func (s *sshServer) handleSession(channel ssh.Channel, requests <-chan *ssh.Requ
 			status[3] = 1
 		}
 		s.mu.Unlock()
+		if s.hang != nil && len(stdin) > 0 {
+			s.hang <- struct{}{}
+			for req := range requests {
+				if req.Type == "signal" {
+					status[3] = 143
+					break
+				}
+			}
+		}
 		_, _ = io.WriteString(channel, s.output)
 		_, _ = channel.SendRequest("exit-status", false, status[:])
 		return
