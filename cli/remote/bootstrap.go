@@ -102,6 +102,18 @@ func ValidateBootstrapOptions(opts BootstrapOptions) error {
 // works the same whether that shell is sh, bash, zsh, fish or csh.
 const BootstrapExec = `sh -c 'umask 077; f=$(mktemp) || exit 1; trap "rm -f \"$f\"" EXIT; cat >"$f" && sh "$f"'`
 
+// stepMarker starts the lines the bootstrap script prints to say what it is
+// about to do.
+const stepMarker = "cinc-bootstrap: "
+
+// BootstrapStep returns the step a line of the script's output announces, or
+// false for any other output.
+func BootstrapStep(line string) (step string, ok bool) {
+	return strings.CutPrefix(line, stepMarker)
+}
+
+func announce(step string) string { return "echo " + shellQuote(stepMarker+step) }
+
 // BootstrapCommand builds the shell script run on the target. It holds the
 // node's private key: send it as the stdin of BootstrapExec, never as the
 // command.
@@ -160,8 +172,11 @@ func BootstrapCommand(opts BootstrapOptions) (string, error) {
 		// that host and its TLS chain, as with any Chef/Cinc bootstrap.
 		`CINC_INSTALLER="$(mktemp)"`,
 		`trap 'rm -f "$CINC_INSTALLER"' EXIT`,
+		announce("Downloading the Cinc Client installer"),
 		"curl -fsSL "+shellQuote(opts.BootstrapURL)+` -o "$CINC_INSTALLER"`,
+		announce("Installing Cinc Client"),
 		prefix+`bash "$CINC_INSTALLER"`+installArgs,
+		announce("Configuring Cinc Client"),
 		prefix+"mkdir -p /etc/cinc",
 		// Create the private key 0600 *before* writing, so it is never
 		// world-readable on the target (tee would otherwise create it with the
@@ -182,12 +197,16 @@ func BootstrapCommand(opts BootstrapOptions) (string, error) {
 			commands = append(commands, write)
 		}
 	}
-	commands = append(commands, prefix+"cinc-client -j /etc/cinc/first-boot.json")
+	commands = append(commands,
+		announce("Running Cinc Client for the first time"),
+		prefix+"cinc-client -j /etc/cinc/first-boot.json",
+	)
 	if opts.Interval != 0 {
 		schedule, err := scheduleCommands(prefix, opts.Interval)
 		if err != nil {
 			return "", err
 		}
+		commands = append(commands, announce("Scheduling Cinc Client"))
 		commands = append(commands, schedule...)
 	}
 	return strings.Join(commands, "\n"), nil

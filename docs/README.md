@@ -224,9 +224,10 @@ Before you run it, check that:
 - **The node is ready.** It needs `curl`, and the SSH user must be able to
   run `sudo` without a password. (Logging in as root? Pass `--sudo=false`.)
 
-`cinc` checks all of this before it changes anything. It prints nothing
-until it's done. If the install fails, it removes the client it
-registered, so you can fix the problem and run the same command again.
+`cinc` checks all of this before it changes anything, and says what each
+step is as it starts. `--verbose` shows everything the host prints. If the
+install fails, it removes the client it registered, so you can fix the
+problem and run the same command again.
 
 `--interval` sets up a systemd timer that keeps running Cinc Client. Leave
 it out and Cinc Client runs once, until something else starts it. To manage
