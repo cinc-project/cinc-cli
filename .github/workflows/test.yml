@@ -55,6 +55,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Enable-PSRemoting -SkipNetworkProfileCheck -Force
           $cert = New-SelfSignedCertificate -DnsName localhost -CertStoreLocation Cert:\LocalMachine\My
+          # The runner image comes with an HTTPS listener for another name.
+          Get-ChildItem WSMan:\localhost\Listener | Where-Object { $_.Keys -contains 'Transport=HTTPS' } | Remove-Item -Recurse -Force
           New-Item -Path WSMan:\localhost\Listener -Transport HTTPS -Address * -CertificateThumbPrint $cert.Thumbprint -Force | Out-Null
           $password = 'Aa1!' + [guid]::NewGuid()
           Write-Output "::add-mask::$password"
