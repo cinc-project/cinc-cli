@@ -15,8 +15,12 @@ already. The host needs curl, and has to let the SSH user run sudo without a
 password.
 
 We check all of that before changing anything, and if the install fails we remove
-the client we registered, so you can run the same command again. Cinc Client isn't scheduled to run again: set that up in a
-cookbook, for example with the chef_client_systemd_timer resource.
+the client we registered, so you can run the same command again.
+
+With --interval, a systemd timer keeps running Cinc Client after that first
+run. A cookbook that uses the chef_client_systemd_timer resource takes the timer
+over. Without --interval, Cinc Client doesn't run again until something starts
+it.
 
 ```
 cinc node bootstrap [target] [flags]
@@ -36,6 +40,12 @@ Bootstrap a host managed by a Policyfile policy group.
 cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --policy-group prod
 ```
 
+Bootstrap a host and keep running Cinc Client on it every half hour.
+
+```bash
+cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]' --interval 30m
+```
+
 ### Options
 
 ```
@@ -45,6 +55,7 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --pol
       --environment string                first run environment (default "_default")
   -h, --help[=true|false]                 help for bootstrap
       --host-key-verify[=true|false]      verify SSH host keys using known_hosts (default true)
+      --interval duration                 keep running Cinc Client this often, such as 30m, with a systemd timer (default: run it once)
       --no-host-key-verify[=true|false]   disable SSH host key verification
       --node-name string                  node name to configure on the Cinc Server (default target host)
       --policy-group string               policy group for first run

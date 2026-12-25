@@ -205,7 +205,7 @@ registers it with your server and does a first run:
 
 ```sh
 cinc node bootstrap web01.example.com --ssh-user ubuntu --node-name web01 \
-  --run-list 'recipe[base]'
+  --run-list 'recipe[base]' --interval 30m
 cinc node status
 ```
 
@@ -228,10 +228,11 @@ Before you run it, check that:
 until it's done. If the install fails, it removes the client it
 registered, so you can fix the problem and run the same command again.
 
-Bootstrap runs Cinc Client once and doesn't schedule it. To keep the node
-up to date, put a
+`--interval` sets up a systemd timer that keeps running Cinc Client. Leave
+it out and Cinc Client runs once, until something else starts it. To manage
+the schedule from a cookbook instead, use the
 [`chef_client_systemd_timer`](https://docs.chef.io/resources/chef_client_systemd_timer/)
-resource in a cookbook it runs. The
+resource, which takes over the timer `--interval` made. The
 [cinc-server-ng guide](https://github.com/cinc-project/cinc-server-ng/blob/main/docs/INSTALL.md#6-manage-the-node)
 has a complete example.
 

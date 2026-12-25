@@ -558,9 +558,9 @@ func testNodeBootstrapPolicy(t *testing.T, _ Target, c *cli) {
 	c.cleanup("client", "delete", name)
 
 	c.run(append([]string{"node", "bootstrap", "127.0.0.1", "--node-name", name,
-		"--policy-name", "appserver", "--policy-group", "prod"}, s.sshArgs()...)...)
+		"--policy-name", "appserver", "--policy-group", "prod", "--interval", "30m"}, s.sshArgs()...)...)
 	script := strings.Join(s.receivedStdin(), "\n")
-	for _, want := range []string{`"policy_name": "appserver"`, `"policy_group": "prod"`} {
+	for _, want := range []string{`"policy_name": "appserver"`, `"policy_group": "prod"`, "OnUnitActiveSec=1800s"} {
 		if !strings.Contains(script, want) {
 			t.Errorf("policy bootstrap script missing %q:\n%s", want, script)
 		}
