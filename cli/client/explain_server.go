@@ -287,9 +287,9 @@ Take them out of the admins group first with %s, then run %s again.`,
 
 %s
 
-A user can only work in the organizations they belong to. Ask an admin of %q to add you (%s) or invite you (%s). If you meant a different organization, fix the org in the server URL of %s.`,
+A user can only work in the organizations they belong to. Ask an admin of %q to add you (%s) or invite you (%s). If they've already invited you, accept it with %s. If you meant a different organization, fix the org in the server URL of %s.`,
 			e.who(), e.s.org, e.on(), e.said(),
-			e.s.org, e.cmd("org member add "+e.actorArg("<user>")), e.cmd("org invite create "+e.actorArg("<user>")), e.profile())
+			e.s.org, e.cmd("org member add "+e.actorArg("<user>")), e.cmd("org invite create "+e.actorArg("<user>")), e.cmd("org invite accept "+e.s.org), e.profile())
 	}
 
 	if msg, ok := e.serverWideForbidden(); ok {

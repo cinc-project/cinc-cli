@@ -36,5 +36,5 @@ cinc org invite rescind acme-carol
 
 ### SEE ALSO
 
-* [cinc org invite](cinc_org_invite.md)	 - List, create, or rescind invitations for the current org
+* [cinc org invite](cinc_org_invite.md)	 - Invite users to an org, or answer an invitation to one
 

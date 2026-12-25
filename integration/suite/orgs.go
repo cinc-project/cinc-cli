@@ -1,18 +1,12 @@
 package suite
 
 import (
-	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"fmt"
-	"net/http"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	cinc "github.com/cinc-project/cinc-api"
 )
@@ -28,11 +22,6 @@ import (
 // those operations live in cases of their own that a gap can skip narrowly.
 // Everything else gets a user into an org the way a non-pivotal admin does:
 // an invitation, accepted by the invitee.
-//
-// The CLI has no command to accept an invitation (that is the invitee's
-// side, /users/U/association_requests). Cases that need a member accept
-// through cinc-api directly, as that user; the acceptance itself is not a CLI
-// feature under test.
 var orgFamily = family{cases: []testCase{
 	{"orgs/show", []string{"org show"}, testOrgShow},
 	{"orgs/list", []string{"org list"}, testOrgList},
@@ -53,6 +42,7 @@ var orgFamily = family{cases: []testCase{
 	{"orgs/invite", []string{"org invite create", "org invite list", "org invite rescind"}, testOrgInvite},
 	{"orgs/invite-errors", []string{"org invite create", "org invite rescind"}, testOrgInviteErrors},
 	{"orgs/invite-accept", []string{"org invite create", "org invite list", "org member list"}, testOrgInviteAccept},
+	{"orgs/invite-answer", []string{"org invite accept", "org invite decline", "org invite list"}, testOrgInviteAnswer},
 	{"orgs/invite-other-org", []string{"org invite create", "org invite list", "org invite rescind"}, testOrgInviteOtherOrg},
 	{"orgs/invite-create-forbidden", []string{"org invite create"}, testOrgInviteCreateForbidden},
 	{"orgs/invite-rescind-forbidden", []string{"org invite rescind"}, testOrgInviteRescindForbidden},
@@ -107,53 +97,10 @@ func joinOrg(c *cli, u testUser) {
 	c.cleanup("org", "member", "remove", u.name)
 }
 
-// acceptInvite accepts u's pending invitation to org, signing as u through
-// cinc-api: the CLI has no command for the invitee's side of the flow.
+// acceptInvite accepts u's pending invitation to org, as u.
 func acceptInvite(c *cli, u testUser, org string) {
 	c.t.Helper()
-	api := apiClientAs(c, u)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	invites, _, err := api.Associations.ListUserInvites(ctx, u.name)
-	if err != nil {
-		c.t.Fatalf("list %s's invitations: %v", u.name, err)
-	}
-	i := slices.IndexFunc(invites, func(inv cinc.Invitation) bool { return inv.OrgName == org })
-	if i < 0 {
-		c.t.Fatalf("%s has no invitation to %s: %+v", u.name, org, invites)
-	}
-	if _, err := api.Associations.AcceptInvite(ctx, u.name, invites[i].ID); err != nil {
-		c.t.Fatalf("%s accepting the invitation to %s: %v", u.name, org, err)
-	}
-}
-
-// apiClientAs is a cinc-api client signing as u against tgt.Org, trusting
-// the target's CA when it has one.
-func apiClientAs(c *cli, u testUser) *cinc.Client {
-	c.t.Helper()
-	key, err := cinc.LoadKeyFile(u.keyPath)
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	hc := &http.Client{Timeout: 30 * time.Second}
-	if c.tgt.CACertPath != "" {
-		pemBytes, err := os.ReadFile(c.tgt.CACertPath)
-		if err != nil {
-			c.t.Fatal(err)
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pemBytes) {
-			c.t.Fatalf("no certificates in %s", c.tgt.CACertPath)
-		}
-		hc.Transport = &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}
-	}
-	api, err := cinc.NewClient(cinc.Config{
-		ServerURL: c.tgt.ServerURL, Org: c.tgt.Org, ClientName: u.name, Key: key,
-	}, cinc.WithHTTPClient(hc))
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	return api
+	c.run(append([]string{"org", "invite", "accept", org}, actAs(c, u)...)...)
 }
 
 // wantSignsInOrg fails the case unless u can read the org's nodes, which
@@ -526,7 +473,7 @@ func testOrgMemberListOutsider(t *testing.T, _ Target, c *cli) {
 func testOrgInvite(t *testing.T, tgt Target, c *cli) {
 	u := createUser(c)
 	wantEqual(t, "invite output", c.run("org", "invite", "create", u.name),
-		fmt.Sprintf("Invited %q to organization %q\n", u.name, tgt.Org))
+		fmt.Sprintf("Invited %q to organization %q\nTo join, they run: cinc org invite accept %s\n", u.name, tgt.Org, tgt.Org))
 	inv, ok := findInvite(c, u.name)
 	if !ok {
 		t.Fatalf("org invite list does not include %s: %+v", u.name, orgInvites(c))
@@ -599,6 +546,43 @@ func testOrgInviteAccept(t *testing.T, tgt Target, c *cli) {
 	if !slices.Contains(orgMembers(c), u.name) {
 		t.Errorf("org member list does not include %s after accepting", u.name)
 	}
+	wantSignsInOrg(c, u)
+}
+
+// testOrgInviteAnswer is the invited user's side, with invitations to two
+// orgs: they see both, have to say which one they mean, and can decline.
+func testOrgInviteAnswer(t *testing.T, tgt Target, c *cli) {
+	u := createUser(c)
+	as := actAs(c, u)
+	answer := func(args ...string) []string { return append(append([]string{"org", "invite"}, args...), as...) }
+
+	wantFailure(t, c.fail(answer("accept")...), "no pending invitations")
+
+	inviteUser(c, u.name)
+	inviteUser(c, u.name, "--profile", "other")
+	var mine []cinc.Invitation
+	c.json(&mine, answer("list", "--mine")...)
+	var orgs []string
+	for _, inv := range mine {
+		orgs = append(orgs, inv.OrgName)
+	}
+	slices.Sort(orgs)
+	want := []string{tgt.Org, tgt.OtherOrg}
+	slices.Sort(want)
+	wantSlice(t, "orgs in org invite list --mine", orgs, want)
+
+	wantFailure(t, c.fail(answer("accept")...), "which one")
+
+	wantEqual(t, "decline output", c.run(answer("decline", tgt.OtherOrg)...),
+		fmt.Sprintf("Declined the invitation to organization %q\n", tgt.OtherOrg))
+	if slices.Contains(orgMembers(c, "--profile", "other"), u.name) {
+		t.Errorf("declining made %s a member of %s", u.name, tgt.OtherOrg)
+	}
+
+	// With one left there's no need to name it.
+	wantEqual(t, "accept output", c.run(answer("accept")...),
+		fmt.Sprintf("You're now a member of organization %q\n", tgt.Org))
+	c.cleanup("org", "member", "remove", u.name)
 	wantSignsInOrg(c, u)
 }
 

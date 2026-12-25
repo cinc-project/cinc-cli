@@ -628,7 +628,7 @@ func TestOrgInviteCreateCommandEndToEnd(t *testing.T) {
 	if posted["user"] != "carol" {
 		t.Errorf("invite body = %v, want user=carol", posted)
 	}
-	if got := buf.String(); got != "Invited \"carol\" to organization \"acme\"\n" {
+	if got := buf.String(); got != "Invited \"carol\" to organization \"acme\"\nTo join, they run: cinc org invite accept acme\n" {
 		t.Errorf("org invite create output = %q", got)
 	}
 }
@@ -660,5 +660,122 @@ func TestOrgInviteRescindCommandEndToEnd(t *testing.T) {
 	}
 	if got := buf.String(); got != "Rescinded invitation \"acme-carol\"\n" {
 		t.Errorf("org invite rescind output = %q", got)
+	}
+}
+
+// myInvitesServer is a server on which the profile's user (pivotal) has an
+// invitation to each of orgs. answers records what it's told about them.
+func myInvitesServer(t *testing.T, answers *[]string, orgs ...string) string {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /users/pivotal/association_requests", func(w http.ResponseWriter, _ *http.Request) {
+		invites := []map[string]string{}
+		for _, org := range orgs {
+			invites = append(invites, map[string]string{"id": "id-" + org, "orgname": org})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(invites)
+	})
+	mux.HandleFunc("PUT /users/pivotal/association_requests/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		*answers = append(*answers, body["response"]+" "+r.PathValue("id"))
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"organization": map[string]string{"name": "x"}})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return writeOrgConfig(t, srv.URL)
+}
+
+func TestOrgInviteAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		orgs    []string
+		args    []string
+		answers []string
+		out     []string // the output, or the error, mentions each
+		fails   bool
+	}{
+		{
+			name: "the only one", orgs: []string{"acme"}, args: []string{"accept"},
+			answers: []string{"accept id-acme"}, out: []string{`now a member of organization "acme"`},
+		},
+		{
+			name: "named", orgs: []string{"acme", "other"}, args: []string{"accept", "other"},
+			answers: []string{"accept id-other"},
+			// The profile points at acme, so it can't be used for other.
+			out: []string{`now a member of organization "other"`, "/organizations/other"},
+		},
+		{
+			name: "by id", orgs: []string{"acme", "other"}, args: []string{"accept", "id-acme"},
+			answers: []string{"accept id-acme"}, out: []string{`organization "acme"`},
+		},
+		{
+			name: "json", orgs: []string{"acme"}, args: []string{"accept", "--format", "json"},
+			answers: []string{"accept id-acme"}, out: []string{`"orgname":"acme"`},
+		},
+		{
+			name: "which one", orgs: []string{"acme", "other"}, args: []string{"accept"},
+			fails: true, out: []string{"acme and other", "cinc org invite accept <org>"},
+		},
+		{
+			name: "none", args: []string{"accept"},
+			fails: true, out: []string{`"pivotal"`, "no pending invitations"},
+		},
+		{
+			name: "not invited there", orgs: []string{"acme"}, args: []string{"accept", "other"},
+			fails: true, out: []string{`"other"`, "acme"},
+		},
+		{
+			name: "decline", orgs: []string{"acme", "other"}, args: []string{"decline", "acme"},
+			answers: []string{"reject id-acme"}, out: []string{`Declined the invitation to organization "acme"`},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var answers []string
+			cfgPath := myInvitesServer(t, &answers, tc.orgs...)
+			root := newRootCmd()
+			var buf bytes.Buffer
+			root.SetOut(&buf)
+			root.SetErr(&bytes.Buffer{})
+			root.SetArgs(append([]string{"org", "invite", "--config", cfgPath}, tc.args...))
+			err := root.Execute()
+			if (err != nil) != tc.fails {
+				t.Fatalf("err = %v, want failure: %v", err, tc.fails)
+			}
+			got := strings.ReplaceAll(buf.String(), `": "`, `":"`)
+			if err != nil {
+				got = err.Error()
+			}
+			for _, want := range tc.out {
+				if !strings.Contains(got, want) {
+					t.Errorf("missing %q in:\n%s", want, got)
+				}
+			}
+			if !slices.Equal(answers, tc.answers) {
+				t.Errorf("answered %v, want %v", answers, tc.answers)
+			}
+		})
+	}
+}
+
+func TestOrgInviteListMine(t *testing.T) {
+	var answers []string
+	cfgPath := myInvitesServer(t, &answers, "acme", "other")
+	root := newRootCmd()
+	var buf bytes.Buffer
+	root.SetOut(&buf)
+	root.SetArgs([]string{"org", "invite", "list", "--mine", "--format", "json", "--config", cfgPath})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	var got []cinc.Invitation
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []cinc.Invitation{{ID: "id-acme", OrgName: "acme"}, {ID: "id-other", OrgName: "other"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("invitations = %+v, want %+v", got, want)
 	}
 }
