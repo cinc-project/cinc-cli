@@ -31,6 +31,8 @@ var nodeFamily = family{cases: []testCase{
 	{"nodes/ssh-search-merged-attribute", []string{"node ssh"}, testNodeSSHSearchMergedAttribute},
 	{"nodes/ssh-search-missing-attribute", []string{"node ssh"}, testNodeSSHSearchMissingAttribute},
 	{"nodes/bootstrap", []string{"node bootstrap"}, testNodeBootstrap},
+	{"nodes/bootstrap-host-not-ready", []string{"node bootstrap"}, testNodeBootstrapHostNotReady},
+	{"nodes/bootstrap-retry", []string{"node bootstrap"}, testNodeBootstrapRetry},
 	{"nodes/bootstrap-policy", []string{"node bootstrap"}, testNodeBootstrapPolicy},
 }}
 
@@ -493,6 +495,42 @@ func testNodeBootstrap(t *testing.T, tgt Target, c *cli) {
 	if client["name"] != name && client["clientname"] != name {
 		t.Errorf("client show after bootstrap = %v, want client %s", client, name)
 	}
+}
+
+// testNodeBootstrapHostNotReady checks that a host bootstrap can't work on
+// is found out before anything is registered for it.
+func testNodeBootstrapHostNotReady(t *testing.T, _ Target, c *cli) {
+	s := startSSHServer(t, "cinc-bootstrap-needs curl\n")
+	name := uniqueName(t, "boot")
+	c.cleanup("client", "delete", name)
+
+	r := c.fail(append([]string{"node", "bootstrap", "127.0.0.1", "--node-name", name}, s.sshArgs()...)...)
+	if !strings.Contains(r.stderr, "curl") {
+		t.Errorf("bootstrap should name curl: %s", r)
+	}
+	if r := c.fail("client", "show", name); !hasStatus(r.stderr, 404) {
+		t.Errorf("bootstrap registered a client for a host it couldn't set up: %s", r)
+	}
+	if script := strings.Join(s.receivedStdin(), ""); script != "" {
+		t.Errorf("bootstrap sent its script to a host that isn't ready:\n%s", script)
+	}
+}
+
+// testNodeBootstrapRetry checks that a failed bootstrap can simply be run
+// again: the first one takes its client off the server.
+func testNodeBootstrapRetry(t *testing.T, _ Target, c *cli) {
+	s := startSSHServer(t, "")
+	s.failNext()
+	name := uniqueName(t, "boot")
+	c.cleanup("client", "delete", name)
+	args := append([]string{"node", "bootstrap", "127.0.0.1", "--node-name", name}, s.sshArgs()...)
+
+	c.fail(args...)
+	if r := c.fail("client", "show", name); !hasStatus(r.stderr, 404) {
+		t.Errorf("the failed bootstrap left its client behind: %s", r)
+	}
+	c.run(args...)
+	c.run("client", "show", name)
 }
 
 func testNodeBootstrapPolicy(t *testing.T, _ Target, c *cli) {

@@ -220,9 +220,9 @@ Before you run it, check that:
 - **The node is ready.** It needs `curl`, and the SSH user must be able to
   run `sudo` without a password. (Logging in as root? Pass `--sudo=false`.)
 
-It prints nothing until it's done. If it fails, it has usually already
-registered the node, so run `cinc client delete web01` before you try
-again.
+`cinc` checks all of this before it changes anything. It prints nothing
+until it's done. If the install fails, it removes the client it
+registered, so you can fix the problem and run the same command again.
 
 Bootstrap runs Cinc Client once and doesn't schedule it. To keep the node
 up to date, put a

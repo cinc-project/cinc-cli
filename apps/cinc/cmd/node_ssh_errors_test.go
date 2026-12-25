@@ -136,41 +136,6 @@ func TestNodeSSHFailureSummaryExplainsEachProblemOnce(t *testing.T) {
 	}
 }
 
-func TestNodeBootstrapScriptFailureShowsOutputAndCleanup(t *testing.T) {
-	useRunner(t, &hostRunner{results: map[string]remote.CommandResult{
-		"web01.example.com": {ExitCode: 1, Error: "Process exited with status 1", Stderr: "curl: (6) Could not resolve host: omnitruck.cinc.sh\n"},
-	}})
-	srv := bootstrapClientServer(t, new(bool))
-	cfgPath := writeCommandConfig(t, srv.URL)
-
-	_, err := runNode(t, "node", "bootstrap", "web01.example.com", "--node-name", "web01",
-		"--ssh-user", "ubuntu", "--config", cfgPath, "--no-host-key-verify")
-	wantErrMentions(t, err,
-		"web01.example.com",
-		"status 1",
-		"curl: (6) Could not resolve host: omnitruck.cinc.sh",
-		`client named "web01"`,
-		"cinc client delete web01",
-		"cinc node show web01",
-		"cinc node delete web01",
-	)
-}
-
-func TestNodeBootstrapLoginFailureExplainsAndCleansUp(t *testing.T) {
-	useRunner(t, &hostRunner{results: map[string]remote.CommandResult{
-		"web01.example.com": {ExitCode: 255, Reason: remote.ReasonAuth, Error: `web01.example.com didn't accept the login for user "ubuntu"`, Hint: "HINT-auth"},
-	}})
-	srv := bootstrapClientServer(t, new(bool))
-	cfgPath := writeCommandConfig(t, srv.URL)
-
-	_, err := runNode(t, "node", "bootstrap", "web01.example.com", "--node-name", "web01",
-		"--ssh-user", "ubuntu", "--config", cfgPath, "--no-host-key-verify")
-	wantErrMentions(t, err, "didn't accept the login", "HINT-auth", "Nothing was installed", "cinc client delete web01")
-	if strings.Contains(err.Error(), "cinc node delete") {
-		t.Errorf("Cinc Client never ran, so there's no node to delete:\n%s", err)
-	}
-}
-
 func bootstrapClientServer(t *testing.T, created *bool) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -185,9 +150,8 @@ func bootstrapClientServer(t *testing.T, created *bool) *httptest.Server {
 	return srv
 }
 
-// TestNodeBootstrapChecksSSHSetupBeforeCreatingClient: bootstrap registers a
-// client on the server before connecting, so a bad --ssh-identity-file found
-// only at connect time leaves a client behind that blocks the retry.
+// TestNodeBootstrapChecksSSHSetupBeforeCreatingClient: a bad
+// --ssh-identity-file is reported before connecting or registering anything.
 func TestNodeBootstrapChecksSSHSetupBeforeCreatingClient(t *testing.T) {
 	runner := &hostRunner{}
 	useRunner(t, runner)
@@ -285,7 +249,7 @@ func TestNodeSSHFailureOutputIsSanitized(t *testing.T) {
 func TestBootstrapFailureSanitizesScriptOutputAndQuotesNames(t *testing.T) {
 	err := bootstrapFailedError("web01.example.com\x1b[2J", "web01;rm -rf ~", remote.CommandResult{
 		ExitCode: 1, Error: "Process exited with status 1", Stderr: "\x1b]0;owned\x07boom\r\n",
-	})
+	}, clientInUse)
 	if strings.ContainsAny(err.Error(), "\x1b\x07\r") {
 		t.Errorf("raw control characters in:\n%q", err)
 	}

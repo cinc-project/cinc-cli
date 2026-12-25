@@ -286,8 +286,8 @@ To log in, we use your SSH agent, the key in --ssh-identity-file, or
 your known_hosts file already, needs curl, and has to let the SSH user run sudo
 without a password.
 
-If it fails after registering the node, run "cinc client delete <node-name>"
-before trying again. Cinc Client isn't scheduled to run again: set that up in a
+We check all of that before changing anything, and if the install fails we remove
+the client we registered, so you can run the same command again. Cinc Client isn't scheduled to run again: set that up in a
 cookbook, for example with the chef_client_systemd_timer resource.`,
 		Example: `Bootstrap a host with a first-run run-list.
 cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]'
@@ -341,9 +341,9 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --pol
 				TrustedCerts:     trustedCerts,
 				SSLVerifyMode:    profile.SSLVerifyMode,
 			}
-			// Everything that can be checked is checked before the client
-			// is created: a failure after that leaves a client on the server
-			// that the user has to delete before retrying.
+			// Everything that can be checked is checked before the client is
+			// created, so most failures have nothing to clean up.
+			var c *cinc.Client
 			if err := remote.ValidateBootstrapOptions(bootstrapOpts); err != nil {
 				return err
 			}
@@ -351,8 +351,13 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --pol
 				if err := remote.CheckOptions(remoteOptions(flags.nodeSSHFlags)); err != nil {
 					return err
 				}
-				c, err := resolveClient(cmd)
-				if err != nil {
+				if c, err = resolveClient(cmd); err != nil {
+					return err
+				}
+				// Most bootstraps that fail do so because of the host, so find
+				// out before the server knows anything about this one.
+				result := nodeRemoteRunner.Run(cmd.Context(), remote.Target{Host: target}, remote.BootstrapCheck(flags.sudo), remoteOptions(flags.nodeSSHFlags))
+				if err := bootstrapCheckError(target, flags.user, result); err != nil {
 					return err
 				}
 				privateKey, publicKey, err := cinc.GenerateKeyPair()
@@ -382,7 +387,8 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --pol
 			sshOpts.Stdin = []byte(bootstrapCommand)
 			result := nodeRemoteRunner.Run(cmd.Context(), remote.Target{Host: target}, remote.BootstrapExec, sshOpts)
 			if result.ExitCode != 0 {
-				return bootstrapFailedError(target, flags.nodeName, result)
+				cleanup := cleanUpBootstrap(cmd.Context(), c, flags.nodeName, result)
+				return bootstrapFailedError(target, flags.nodeName, result, cleanup)
 			}
 			if format == printer.FormatJSON {
 				return printer.New(cmd.OutOrStdout(), format).Value(result)
@@ -976,33 +982,146 @@ func hostList(hosts []string) string {
 	return fmt.Sprintf("%s, and %d more", strings.Join(hosts[:shown], ", "), len(hosts)-shown)
 }
 
-// bootstrapFailedError explains a failed bootstrap and how to clean up the
-// client it had already registered, which otherwise blocks the retry.
-func bootstrapFailedError(target, nodeName string, result remote.CommandResult) error {
-	prog := progname.Get()
+// bootstrapCheckError explains why bootstrap can't go ahead on target, from
+// the result of remote.BootstrapCheck, or returns nil if it can.
+func bootstrapCheckError(target, user string, result remote.CommandResult) error {
 	target = remote.SanitizeLine(target)
-	name := remote.QuoteArg(nodeName)
-	cleanup := fmt.Sprintf(`Before connecting, bootstrap registered a client named %q on your Cinc Server, holding the key the node uses to talk to the server. A retry fails while that client exists, so delete it first:
-  %s client delete %s`, nodeName, prog, name)
+	const unchanged = "Nothing was changed on the host or on your Cinc Server, so once that's fixed you can run the same command again."
 	if result.Reason != "" {
 		msg := fmt.Sprintf("bootstrap couldn't run on %s: %s", target, result.Error)
 		if result.Hint != "" {
 			msg += "\n\n" + result.Hint
 		}
-		return errors.New(remote.SanitizeText(fmt.Sprintf("%s\n\nNothing was installed on %s. %s", msg, target, cleanup)))
+		return errors.New(remote.SanitizeText(msg + "\n\n" + unchanged))
 	}
-	msg := fmt.Sprintf("bootstrap failed on %s: the bootstrap script exited with status %d", target, result.ExitCode)
-	if result.Error != "" && !strings.HasPrefix(result.Error, "Process exited with status") {
-		msg += " (" + result.Error + ")"
+	if result.ExitCode != 0 {
+		return errors.New(remote.SanitizeText(fmt.Sprintf("we logged in to %s, but couldn't run a command there: %s\n\nCheck that %q has a normal login shell on that machine. %s",
+			target, scriptFailure(result), user, unchanged)))
+	}
+	var tools []string
+	var sudoPassword bool
+	for _, need := range remote.MissingFromCheck(result.Stdout) {
+		if need == remote.NeedPasswordlessSudo {
+			sudoPassword = true
+			continue
+		}
+		tools = append(tools, need)
+	}
+	var problems []string
+	if len(tools) > 0 {
+		problems = append(problems, fmt.Sprintf("Bootstrap needs %s, which %s doesn't have. Install what's missing with its package manager.", remote.JoinWords(tools), target))
+	}
+	if sudoPassword {
+		problems = append(problems, fmt.Sprintf(`Bootstrap installs Cinc Client with sudo, but sudo on %s won't let %q run commands without a password, and we can't type one there. Give the account passwordless sudo, for example with this line in a file under /etc/sudoers.d:
+  %s ALL=(ALL) NOPASSWD:ALL
+Or log in as root, and pass --sudo=false.`, target, user, user))
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	return errors.New(remote.SanitizeText(fmt.Sprintf("%s isn't ready to bootstrap.\n\n%s\n\n%s", target, strings.Join(problems, "\n\n"), unchanged)))
+}
+
+// bootstrapCleanup is what became of the client a failed bootstrap registered.
+type bootstrapCleanup int
+
+const (
+	// clientRemoved: deleted again, so a retry starts clean.
+	clientRemoved bootstrapCleanup = iota
+	// clientNotRemoved: it's in the way of a retry, but we couldn't delete it.
+	clientNotRemoved
+	// clientInUse: the node is on the server, so the host is registered and
+	// the client is its working identity.
+	clientInUse
+	// clientUnknown: we lost contact, and the host may be using the client.
+	clientUnknown
+)
+
+// cleanUpBootstrap deletes the client a failed bootstrap registered, unless
+// the host may have a use for it.
+func cleanUpBootstrap(ctx context.Context, c *cinc.Client, nodeName string, result remote.CommandResult) bootstrapCleanup {
+	// A Reason means the script never started, so there's no node to find.
+	if result.Reason == "" {
+		if !scriptExited(result) {
+			return clientUnknown
+		}
+		_, _, err := c.Nodes.Get(ctx, nodeName)
+		if err == nil {
+			return clientInUse
+		}
+		if !errors.Is(err, cinc.ErrNotFound) {
+			return clientNotRemoved
+		}
+	}
+	if _, err := c.Clients.Delete(ctx, nodeName); err != nil {
+		return clientNotRemoved
+	}
+	return clientRemoved
+}
+
+// scriptExited reports whether the remote command ran to an exit status, as
+// opposed to the connection ending first.
+func scriptExited(result remote.CommandResult) bool {
+	return strings.HasPrefix(result.Error, "Process exited with status")
+}
+
+// scriptFailure describes a remote command that failed, with the end of what
+// it printed.
+func scriptFailure(result remote.CommandResult) string {
+	msg := fmt.Sprintf("it exited with status %d", result.ExitCode)
+	if result.Error != "" && !scriptExited(result) {
+		msg = result.Error
 	}
 	if tail := lastLines(remote.SanitizeText(cmp.Or(result.Stderr, result.Stdout)), 15); tail != "" {
 		msg += ". The last lines it printed:\n" + tail
 	}
-	return errors.New(remote.SanitizeText(fmt.Sprintf(`%s
+	return msg
+}
 
-The script installs Cinc Client on the host, then runs it once to register the node. %s
-If that first Cinc Client run got far enough to save the node, `+"`%s node show %s`"+` will find it. Delete it too before retrying:
-  %s node delete %s`, msg, cleanup, prog, name, prog, name)))
+// bootstrapFailedError explains a failed bootstrap and what is left to do
+// about the client it had registered.
+func bootstrapFailedError(target, nodeName string, result remote.CommandResult, cleanup bootstrapCleanup) error {
+	prog := progname.Get()
+	target = remote.SanitizeLine(target)
+	name := remote.QuoteArg(nodeName)
+	var msg string
+	switch {
+	case result.Reason != "":
+		msg = fmt.Sprintf("bootstrap couldn't run on %s: %s", target, result.Error)
+		if result.Hint != "" {
+			msg += "\n\n" + result.Hint
+		}
+		msg += fmt.Sprintf("\n\nNothing was installed on %s.", target)
+	case cleanup == clientUnknown:
+		msg = fmt.Sprintf("we lost the connection to %s while the bootstrap script was running: %s", target, scriptFailure(result))
+	default:
+		msg = fmt.Sprintf("bootstrap failed on %s: the script that installs and runs Cinc Client didn't finish; %s", target, scriptFailure(result))
+	}
+	switch cleanup {
+	case clientRemoved:
+		msg += "\n\nWe removed the client we'd registered for it on your Cinc Server, so once that's fixed you can run the same command again."
+	case clientNotRemoved:
+		msg += fmt.Sprintf(`
+
+We'd registered a client named %q for it on your Cinc Server, and couldn't remove it again. A retry fails while it exists, so delete it first:
+  %s client delete %s`, nodeName, prog, name)
+	case clientInUse:
+		msg += fmt.Sprintf(`
+
+The node is registered: %q is on your Cinc Server, and Cinc Client is installed on the host. Only its first run failed, so fix what it reported and run it again there:
+  sudo cinc-client -j /etc/cinc/first-boot.json
+To start over instead, delete the node and its client, then bootstrap again:
+  %s node delete %s
+  %s client delete %s`, nodeName, prog, name, prog, name)
+	case clientUnknown:
+		msg += fmt.Sprintf(`
+
+The script may still be running there, so we left the client we'd registered for it, %q, on your Cinc Server. Give it a few minutes, then see if the node turned up:
+  %s node show %s
+If it didn't, delete the client before you bootstrap again:
+  %s client delete %s`, nodeName, prog, name, prog, name)
+	}
+	return errors.New(remote.SanitizeText(msg))
 }
 
 // lastLines returns the last n non-empty lines of text, indented.

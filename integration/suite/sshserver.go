@@ -14,9 +14,10 @@ import (
 )
 
 // sshServer is an in-process SSH server that accepts user "tester" with
-// password "secret", records each exec request's command and stdin, and answers with a
-// fixed output and exit status 0. It stands in for a node, so node ssh and
-// node bootstrap run end to end without a real host.
+// password "secret", records each exec request's command and stdin, and answers
+// with a fixed output and exit status 0, unless failNextBootstrap is set. It
+// stands in for a node, so node ssh and node bootstrap run end to end without a
+// real host.
 type sshServer struct {
 	port   int
 	output string
@@ -24,6 +25,15 @@ type sshServer struct {
 	mu       sync.Mutex
 	commands []string
 	stdins   []string
+	// failNextBootstrap makes the next bootstrap script exit with status 1.
+	failNextBootstrap bool
+}
+
+// failNext makes the next bootstrap script exit with status 1.
+func (s *sshServer) failNext() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failNextBootstrap = true
 }
 
 // sshArgs are the flags that point a node ssh or bootstrap at the server.
@@ -124,9 +134,13 @@ func (s *sshServer) handleSession(channel ssh.Channel, requests <-chan *ssh.Requ
 		s.mu.Lock()
 		s.commands = append(s.commands, execCommand(req.Payload))
 		s.stdins = append(s.stdins, string(stdin))
+		var status [4]byte // a big-endian uint32, 0 unless set below
+		if s.failNextBootstrap && len(stdin) > 0 {
+			s.failNextBootstrap = false
+			status[3] = 1
+		}
 		s.mu.Unlock()
 		_, _ = io.WriteString(channel, s.output)
-		var status [4]byte // exit status 0
 		_, _ = channel.SendRequest("exit-status", false, status[:])
 		return
 	}
