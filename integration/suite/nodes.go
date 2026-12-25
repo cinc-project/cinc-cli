@@ -546,7 +546,7 @@ func testNodeBootstrapInterrupt(t *testing.T, _ Target, c *cli) {
 		t.Skip("one process can't send another Ctrl-C on Windows")
 	}
 	s := startSSHServer(t, "")
-	s.hang = make(chan struct{}, 1)
+	started := s.hangNext()
 	name := uniqueName(t, "boot")
 	c.cleanup("client", "delete", name)
 	args := append([]string{"node", "bootstrap", "127.0.0.1", "--node-name", name}, s.sshArgs()...)
@@ -560,7 +560,7 @@ func testNodeBootstrapInterrupt(t *testing.T, _ Target, c *cli) {
 		t.Fatal(err)
 	}
 	select {
-	case <-s.hang:
+	case <-started:
 	case <-time.After(30 * time.Second):
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
@@ -575,7 +575,6 @@ func testNodeBootstrapInterrupt(t *testing.T, _ Target, c *cli) {
 	if r := c.fail("client", "show", name); !hasStatus(r.stderr, 404) {
 		t.Errorf("the interrupted bootstrap left its client behind: %s", r)
 	}
-	s.hang = nil
 	c.run(args...)
 }
 
