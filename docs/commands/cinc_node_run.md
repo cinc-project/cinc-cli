@@ -16,8 +16,11 @@ you pass --protocol winrm.
 
 Over SSH, the user has to be root or able to run sudo without a password. Over
 WinRM, it has to be an administrator. We ask for the WinRM password, or take it
-from the CINC_WINRM_PASSWORD environment variable. WinRM messages are always
-encrypted, but only --winrm-ssl checks that the host is the one you meant.
+from the CINC_WINRM_PASSWORD environment variable.
+
+WinRM messages are always encrypted, but only --winrm-ssl checks who the host is
+before logging in. Without it, an impostor can use the login to try to guess the
+password, so on a network you don't trust, use --winrm-ssl.
 
 ```
 cinc node run <node|search-query>... [flags]

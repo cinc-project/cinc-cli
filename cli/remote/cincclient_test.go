@@ -25,7 +25,7 @@ func TestCincClientCommand(t *testing.T) {
 		"cinc":            {[]string{"cinc-client", "chef-client"}, false, []string{"cinc-client"}, 3},
 		"chef":            {[]string{"chef-client"}, false, []string{"chef-client"}, 3},
 		"why-run":         {[]string{"cinc-client"}, true, []string{"cinc-client", "--why-run"}, 3},
-		"neither of them": {nil, false, nil, -1},
+		"neither of them": {nil, false, []string{"not installed"}, 127},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -43,21 +43,20 @@ func TestCincClientCommand(t *testing.T) {
 				}
 			}
 			if windows {
-				t.Setenv("PATH", dir+";"+os.Getenv("SystemRoot")+`\System32`)
+				old := windowsPath
+				windowsPath = "'" + dir + "'"
+				defer func() { windowsPath = old }()
 			} else {
 				t.Setenv("PATH", dir+":/usr/bin:/bin")
 			}
 			out, code := runShell(t, CincClientCommand(windows, tc.whyRun))
-			if (tc.exit >= 0 && code != tc.exit) || (tc.exit < 0 && code == 0) {
+			if code != tc.exit {
 				t.Errorf("exit = %d, want %d:\n%s", code, tc.exit, out)
 			}
 			for _, want := range tc.wants {
 				if !strings.Contains(out, want) {
 					t.Errorf("missing %q in:\n%s", want, out)
 				}
-			}
-			if tc.exit < 0 && !windows && !strings.Contains(out, "not installed") {
-				t.Errorf("it should say Cinc Client isn't there:\n%s", out)
 			}
 		})
 	}

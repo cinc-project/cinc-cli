@@ -37,8 +37,9 @@ type WinRMOptions struct {
 	Password string
 	// Port defaults to WinRMPort, or WinRMTLSPort with TLS.
 	Port int
-	// TLS connects with HTTPS. Without it, messages are still encrypted, with
-	// the key NTLM agrees on at login, but nothing proves who the host is.
+	// TLS connects with HTTPS, which proves who the host is before logging in.
+	// Without it, messages are still encrypted, but a host that isn't the one
+	// that was meant can use the login to try to guess the password.
 	TLS bool
 	// CACert is PEM certificates to trust, instead of the system's, with TLS.
 	CACert []byte
@@ -142,24 +143,17 @@ func (r WinRMRunner) Run(ctx context.Context, target Target, command string, opt
 	return result
 }
 
-// winRMOverTLS logs in with NTLM. Tests, whose server can't, replace it.
-var winRMOverTLS = func() winrm.Transporter { return &winrm.ClientNTLM{} }
+// winRMTransport logs in with NTLM and encrypts each message with the key that
+// the login agrees on. It refuses an answer that isn't encrypted with it, which
+// only a host that knows the password can do. (The library's NewEncryption
+// lets such answers through.) Tests, whose server can't do NTLM, replace it.
+var winRMTransport = func() winrm.Transporter { return &winrm.ClientNTLM{} }
 
 func winRMClient(host string, o WinRMOptions) (*winrm.Client, error) {
 	endpoint := winrm.NewEndpoint(host, o.Port, o.TLS, o.SkipVerify, o.CACert, nil, nil, winRMResponseTimeout)
 	endpoint.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	params := *winrm.DefaultParameters
-	if o.TLS {
-		params.TransportDecorator = winRMOverTLS
-	} else {
-		// Without TLS, the messages themselves have to be encrypted. That's
-		// also all that Windows accepts unless it's told otherwise.
-		encryption, err := winrm.NewEncryption("ntlm")
-		if err != nil {
-			return nil, err
-		}
-		params.TransportDecorator = func() winrm.Transporter { return encryption }
-	}
+	params.TransportDecorator = winRMTransport
 	return winrm.NewClientWithParameters(endpoint, o.User, o.Password, &params)
 }
 

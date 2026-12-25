@@ -255,15 +255,18 @@ Name the nodes, or give a search query. `--why-run` shows what would change
 without changing it.
 
 Windows nodes are reached over WinRM instead of SSH, and one command can do
-both. Set the password in `CINC_WINRM_PASSWORD`, or `cinc` asks for it:
+both. `cinc` goes by the platform each node reports, and only logs in to Windows
+nodes if you give it a user for them. Set the password in `CINC_WINRM_PASSWORD`,
+or `cinc` asks for it:
 
 ```sh
 cinc node run win01 --winrm-user Administrator
 ```
 
 WinRM works over port 5985 as Windows sets it up. Its messages are encrypted,
-but nothing proves that the host is the one you meant. For that, give the host an
-HTTPS listener and pass `--winrm-ssl`. Logins use NTLM; Kerberos isn't supported.
+but `cinc` can't check who the host is before it logs in, and an impostor can use
+the login to try to guess the password. On a network you don't trust, give the
+host an HTTPS listener and pass `--winrm-ssl`. Logins use NTLM; Kerberos isn't supported.
 
 ### Provisioning a new client identity
 

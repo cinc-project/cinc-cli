@@ -108,7 +108,7 @@ func TestNodeRunErrors(t *testing.T) {
 		"query and name":    {[]string{"role:web", "web01"}, []string{"one search query"}},
 		"bad protocol":      {[]string{"web01", "--protocol", "telnet"}, []string{"telnet", "winrm"}},
 		"no ssh user":       {[]string{"web01"}, []string{"--ssh-user"}},
-		"no winrm user":     {[]string{"win01"}, []string{"--winrm-user"}},
+		"no winrm user":     {[]string{"win01"}, []string{"win01.example.com", "--winrm-user", "--protocol ssh"}},
 		"CA without TLS":    {[]string{"win01", "--winrm-ca-file", "x"}, []string{"--winrm-ssl"}},
 		"nothing to search": {[]string{"", "--skip-search"}, []string{"host name"}},
 	} {

@@ -46,8 +46,11 @@ you pass --protocol winrm.
 
 Over SSH, the user has to be root or able to run sudo without a password. Over
 WinRM, it has to be an administrator. We ask for the WinRM password, or take it
-from the CINC_WINRM_PASSWORD environment variable. WinRM messages are always
-encrypted, but only --winrm-ssl checks that the host is the one you meant.`,
+from the CINC_WINRM_PASSWORD environment variable.
+
+WinRM messages are always encrypted, but only --winrm-ssl checks who the host is
+before logging in. Without it, an impostor can use the login to try to guess the
+password, so on a network you don't trust, use --winrm-ssl.`,
 		Example: `Run Cinc Client on one node.
 cinc node run web01 --ssh-user ubuntu
 
@@ -204,6 +207,18 @@ func nodeRunLogins(cmd *cobra.Command, targets []remote.Target, flags *nodeRunFl
 		}
 	}
 	if slices.ContainsFunc(targets, flags.usesWinRM) {
+		// A node says for itself that it runs Windows, and one that isn't to be
+		// trusted could say so to be sent a login. So it takes the user's word,
+		// not just an answer to a question.
+		if flags.protocol == "auto" && flags.winrm.User == "" {
+			var hosts []string
+			for _, t := range targets {
+				if t.Windows {
+					hosts = append(hosts, remote.SanitizeLine(t.Host))
+				}
+			}
+			return fmt.Errorf("these hosts report that they run Windows, so we'd log in to them over WinRM: %s. If that's right, pass --winrm-user. To use SSH for every node, pass --protocol ssh. We haven't run Cinc Client anywhere.", strings.Join(hosts, ", "))
+		}
 		if err := askUser(&flags.winrm.User, "WinRM user"); err != nil {
 			return err
 		}

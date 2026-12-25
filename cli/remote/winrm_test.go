@@ -1,8 +1,10 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -27,9 +29,9 @@ import (
 // command takes; TestRunOnRealWinRM covers NTLM and its encryption.
 func startFakeWinRM(t *testing.T, status int) (o WinRMOptions, commands func() []string) {
 	t.Helper()
-	old := winRMOverTLS
-	winRMOverTLS = func() winrm.Transporter { return winrm.NewClientWithDial(nil) }
-	t.Cleanup(func() { winRMOverTLS = old })
+	old := winRMTransport
+	winRMTransport = func() winrm.Transporter { return winrm.NewClientWithDial(nil) }
+	t.Cleanup(func() { winRMTransport = old })
 	const ns = `xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:w="http://schemas.dmtf.org/wbem/wsman/1/wsman.xsd" xmlns:rsp="http://schemas.microsoft.com/wbem/wsman/1/windows/shell"`
 	var mu sync.Mutex
 	var got []string
@@ -124,6 +126,53 @@ func TestWinRMFailures(t *testing.T) {
 	}
 }
 
+// TestWinRMRefusesPlaintext has a host that accepts any login, as one can that
+// doesn't know the password, and answers without encryption. Believing it
+// would let it make up what the command printed.
+func TestWinRMRefusesPlaintext(t *testing.T) {
+	// An NTLM challenge (MS-NLMP 2.2.1.2) that offers 128-bit sealing, and has
+	// only the end marker in its target information.
+	challenge := []byte("NTLMSSP\x00")
+	challenge = binary.LittleEndian.AppendUint32(challenge, 2)
+	challenge = append(challenge, 0, 0, 0, 0, 56, 0, 0, 0) // no target name
+	challenge = binary.LittleEndian.AppendUint32(challenge, 0xe28a8235)
+	challenge = append(challenge, "12345678"...)
+	challenge = append(challenge, make([]byte, 8)...)
+	challenge = append(challenge, 4, 0, 4, 0, 56, 0, 0, 0)
+	challenge = append(challenge, 10, 0, 0, 0, 0, 0, 0, 15)
+	challenge = append(challenge, 0, 0, 0, 0)
+
+	var mu sync.Mutex
+	sealed := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		token, _ := base64.StdEncoding.DecodeString(strings.TrimPrefix(r.Header.Get("Authorization"), "Negotiate "))
+		if bytes.Contains(token, []byte("NTLMSSP\x00\x01")) {
+			w.Header().Set("WWW-Authenticate", "Negotiate "+base64.StdEncoding.EncodeToString(challenge))
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if len(token) > 0 {
+			return
+		}
+		mu.Lock()
+		sealed++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/soap+xml;charset=UTF-8")
+		_, _ = io.WriteString(w, `<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:w="http://schemas.dmtf.org/wbem/wsman/1/wsman.xsd"><s:Header><a:Action>http://schemas.xmlsoap.org/ws/2004/09/transfer/CreateResponse</a:Action></s:Header><s:Body><w:SelectorSet><w:Selector Name="ShellId">S1</w:Selector></w:SelectorSet></s:Body></s:Envelope>`)
+	}))
+	defer srv.Close()
+	o := WinRMOptions{User: "Administrator", Password: "secret", Port: srv.Listener.Addr().(*net.TCPAddr).Port, Timeout: 5 * time.Second}
+	result := WinRMRunner{Options: o}.Run(context.Background(), Target{Host: "127.0.0.1"}, "x", SSHOptions{})
+	mu.Lock()
+	defer mu.Unlock()
+	// One request is the one to start a shell. A second means that its answer
+	// was believed.
+	if sealed != 1 || result.Reason != ReasonSession {
+		t.Errorf("the host got %d requests after the login, want 1: %+v", sealed, result)
+	}
+}
+
 // TestRunOnRealWinRM runs against the Windows host that CINC_TEST_WINRM_HOST
 // names. CI sets one up; nothing else can check NTLM and its encryption.
 func TestRunOnRealWinRM(t *testing.T) {
@@ -148,7 +197,7 @@ func TestRunOnRealWinRM(t *testing.T) {
 			// Nothing is installed there, so this shows that the real command
 			// line survives the trip and fails as it should.
 			result = WinRMRunner{Options: o}.Run(context.Background(), Target{Host: host}, CincClientCommand(true, false), SSHOptions{})
-			if result.ExitCode == 0 || result.Reason != "" || !strings.Contains(result.Stderr, "chef-client") {
+			if result.ExitCode != 127 || result.Reason != "" || !strings.Contains(result.Stderr, "not installed") {
 				t.Errorf("running a Cinc Client that isn't installed: %+v", result)
 			}
 
