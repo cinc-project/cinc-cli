@@ -204,6 +204,13 @@ func sshConfigError(host string, err error) *Error {
 	}
 }
 
+// connectionRefused reports whether err is a refused connection. Windows has an
+// error of its own for it, WSAECONNREFUSED, which syscall.ECONNREFUSED doesn't
+// match.
+func connectionRefused(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.Errno(10061))
+}
+
 // connectError explains a failed TCP connection to host:port.
 func connectError(host string, opts SSHOptions, err error) *Error {
 	host = SanitizeLine(host)
@@ -217,7 +224,7 @@ func connectError(host string, opts SSHOptions, err error) *Error {
 			Err: err,
 		}
 	}
-	if errors.Is(err, syscall.ECONNREFUSED) {
+	if connectionRefused(err) {
 		return &Error{
 			Reason:  ReasonRefused,
 			Summary: fmt.Sprintf("%s refused the SSH connection on port %d", host, port),

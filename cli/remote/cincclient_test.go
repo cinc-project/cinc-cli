@@ -14,7 +14,7 @@ func TestCincClientCommand(t *testing.T) {
 	windows := runtime.GOOS == "windows"
 	ext, script := "", "#!/bin/sh\necho \"%s $*\"\nexit 3\n"
 	if windows {
-		ext, script = ".bat", "@echo %s %%*\r\n@exit /b 3\r\n"
+		ext, script = ".bat", "@echo %s %*\r\n@exit /b 3\r\n"
 	}
 	for name, tc := range map[string]struct {
 		installed []string

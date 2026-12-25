@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/masterzen/winrm"
@@ -168,7 +167,7 @@ func winRMConnectError(host string, o WinRMOptions, err error) *Error {
 	if o.TLS {
 		setup = "With --winrm-ssl the host needs an HTTPS listener, which Windows doesn't set up by itself: \"winrm enumerate winrm/config/listener\" on the host shows the ones it has."
 	}
-	if errors.Is(err, syscall.ECONNREFUSED) {
+	if connectionRefused(err) {
 		return &Error{
 			Reason:  ReasonRefused,
 			Summary: fmt.Sprintf("%s refused the WinRM connection on port %d", host, o.Port),
