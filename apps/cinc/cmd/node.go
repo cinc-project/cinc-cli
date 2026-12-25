@@ -262,6 +262,8 @@ cinc node ssh 'web01 web02' uptime --ssh-user ubuntu --skip-search`,
 
 type nodeBootstrapFlags struct {
 	nodeSSHFlags
+	winRMFlags
+	protocol         string
 	nodeName         string
 	runList          string
 	environment      string
@@ -284,16 +286,22 @@ func newNodeBootstrapCmd() *cobra.Command {
 	}
 	cmd := &cobra.Command{
 		Use:   "bootstrap [target]",
-		Short: "Bootstrap a node with Cinc Client over SSH",
-		Long: `Install Cinc Client on a host over SSH, register the host with the Cinc Server
-as a node, and run Cinc Client once.
+		Short: "Bootstrap a node with Cinc Client over SSH or WinRM",
+		Long: `Install Cinc Client on a host over SSH, or WinRM for Windows, register the host
+with the Cinc Server as a node, and run Cinc Client once.
 
-To log in, we use the key in --ssh-identity-file if you name one, and otherwise
+To log in over SSH, we use the key in --ssh-identity-file if you name one, and otherwise
 your SSH agent and the usual keys in ~/.ssh (id_ed25519, id_ecdsa, id_rsa), or
 --ssh-password. If the host isn't in your known_hosts file, we show you its key
 and ask whether to trust it; without a terminal to ask on, it has to be there
 already. The host needs curl, and has to let the SSH user run sudo without a
 password.
+
+For a Windows host, pass --winrm-user, and we connect over WinRM. The user has to
+be an administrator. We ask for the password, or take it from the
+CINC_WINRM_PASSWORD environment variable. WinRM messages are always encrypted,
+but only --winrm-ssl checks who the host is before logging in, so use that on a
+network you don't trust.
 
 We check all of that before changing anything. If the install fails, or you
 interrupt it with Ctrl-C, we remove the client we registered, so you can run the
@@ -303,8 +311,9 @@ We say what each step is as it starts. Pass --verbose to follow everything the
 host prints, including the first Cinc Client run.
 
 With --interval, a systemd timer keeps running Cinc Client after that first
-run. A cookbook that uses the chef_client_systemd_timer resource takes the timer
-over. Without --interval, Cinc Client doesn't run again until something starts
+run, or on Windows a scheduled task. A cookbook that uses the
+chef_client_systemd_timer or chef_client_scheduled_task resource takes it over.
+Without --interval, Cinc Client doesn't run again until something starts
 it.`,
 		Example: `Bootstrap a host with a first-run run-list.
 cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]'
@@ -313,7 +322,10 @@ Bootstrap a host managed by a Policyfile policy group.
 cinc node bootstrap web01.example.com --ssh-user ubuntu --policy-name base --policy-group prod
 
 Bootstrap a host and keep running Cinc Client on it every half hour.
-cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]' --interval 30m`,
+cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]' --interval 30m
+
+Bootstrap a Windows host.
+cinc node bootstrap win01.example.com --winrm-user Administrator --run-list 'recipe[base]'`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Resolved up front, before anything with a side effect: bootstrap
@@ -324,6 +336,16 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]
 				return err
 			}
 			target := argAt(args, 0)
+			if err := checkProtocol(cmd, flags.protocol, &flags.winRMFlags); err != nil {
+				return err
+			}
+			if flags.protocol == "auto" && flags.user != "" && flags.winrm.User != "" {
+				return errors.New("--ssh-user is for SSH and --winrm-user is for WinRM. Pass just one, or say which to use with --protocol.")
+			}
+			windows := flags.usesWinRM()
+			if windows && !cmd.Flags().Changed("bootstrap-url") {
+				flags.bootstrapURL = remote.DefaultWindowsBootstrapURL
+			}
 			// Shared by every prompt, so none loses input another has read.
 			reader := bufio.NewReader(cmd.InOrStdin())
 			if err := promptNodeBootstrap(cmd, reader, &target, &flags); err != nil {
@@ -351,6 +373,7 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]
 				return err
 			}
 			bootstrapOpts := remote.BootstrapOptions{
+				Windows:          windows,
 				NodeName:         flags.nodeName,
 				ServerURL:        cinc.FormatServerURL(profile.ServerURL, profile.Org),
 				RunList:          splitCSV(flags.runList),
@@ -368,11 +391,24 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]
 			// created, so most failures have nothing to clean up.
 			var c *cinc.Client
 			scriptCtx, errOut := cmd.Context(), &lockedWriter{w: cmd.ErrOrStderr()}
+			loginUser, check, runOpts := flags.user, remote.BootstrapCheck(flags.sudo), bootstrapSSHOptions(flags)
+			run := func(ctx context.Context, command string) (remote.CommandResult, error) {
+				return runOnNewHost(ctx, cmd, reader, target, command, runOpts)
+			}
 			if err := remote.ValidateBootstrapOptions(bootstrapOpts); err != nil {
 				return err
 			}
 			if !flags.dryRun {
-				if err := remote.CheckOptions(bootstrapSSHOptions(flags)); err != nil {
+				if windows {
+					if err := winRMLogin(cmd, reader, &flags.winRMFlags); err != nil {
+						return err
+					}
+					loginUser, check = flags.winrm.User, remote.WindowsBootstrapCheck()
+					runner := newWinRMRunner(flags.winrm)
+					run = func(ctx context.Context, command string) (remote.CommandResult, error) {
+						return runner.Run(ctx, remote.Target{Host: target, Windows: true}, command, runOpts), nil
+					}
+				} else if err := remote.CheckOptions(runOpts); err != nil {
 					return err
 				}
 				if c, err = resolveClient(cmd); err != nil {
@@ -381,11 +417,11 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]
 				// Most bootstraps that fail do so because of the host, so find
 				// out before the server knows anything about this one.
 				fmt.Fprintf(cmd.ErrOrStderr(), "%s: Connecting\n", remote.SanitizeLine(target))
-				result, err := runOnNewHost(cmd.Context(), cmd, reader, target, remote.BootstrapCheck(flags.sudo), bootstrapSSHOptions(flags))
+				result, err := run(cmd.Context(), check)
 				if err != nil {
 					return err
 				}
-				if err := bootstrapCheckError(target, flags.user, result); err != nil {
+				if err := bootstrapCheckError(target, loginUser, result, windows); err != nil {
 					return err
 				}
 				privateKey, publicKey, err := cinc.GenerateKeyPair()
@@ -420,10 +456,13 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]
 			}
 			// The script carries the node's private key, so it goes on
 			// stdin; see remote.BootstrapExec.
-			sshOpts := bootstrapSSHOptions(flags)
-			sshOpts.Stdin = []byte(bootstrapCommand)
-			sshOpts.OnOutput = bootstrapProgress(errOut, target, flags.verbose)
-			result, err := runOnNewHost(scriptCtx, cmd, reader, target, remote.BootstrapExec, sshOpts)
+			runScript := remote.BootstrapExec
+			runOpts.Stdin = []byte(bootstrapCommand)
+			if windows {
+				runScript, runOpts.Stdin = remote.WindowsBootstrapExec, remote.WindowsBootstrapStdin(bootstrapCommand, bootstrapOpts.ClientKeyPEM)
+			}
+			runOpts.OnOutput = bootstrapProgress(errOut, target, flags.verbose)
+			result, err := run(scriptCtx, runScript)
 			if err != nil {
 				return err
 			}
@@ -431,9 +470,9 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]
 				interrupted := scriptCtx.Err() != nil
 				cleanup := cleanUpBootstrap(cmd.Context(), c, flags.nodeName, result, interrupted)
 				if interrupted {
-					return bootstrapInterruptedError(target, flags.nodeName, result, cleanup)
+					return bootstrapInterruptedError(target, flags.nodeName, result, cleanup, windows)
 				}
-				return bootstrapFailedError(target, flags.nodeName, result, cleanup)
+				return bootstrapFailedError(target, flags.nodeName, result, cleanup, windows)
 			}
 			if format == printer.FormatJSON {
 				return printer.New(cmd.OutOrStdout(), format).Value(result)
@@ -446,6 +485,8 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]
 		},
 	}
 	addNodeSSHFlags(cmd, &flags.nodeSSHFlags)
+	addWinRMFlags(cmd, &flags.winRMFlags)
+	cmd.Flags().StringVar(&flags.protocol, "protocol", "auto", "how to connect: ssh, winrm, or auto for WinRM if you pass --winrm-user and SSH if not")
 	cmd.Flags().StringVar(&flags.nodeName, "node-name", "", "node name to configure on the Cinc Server (default target host)")
 	cmd.Flags().StringVar(&flags.runList, "run-list", "", "comma-separated first run-list")
 	cmd.Flags().StringVar(&flags.environment, "environment", "_default", "first run environment")
@@ -453,11 +494,15 @@ cinc node bootstrap web01.example.com --ssh-user ubuntu --run-list 'recipe[base]
 	cmd.Flags().StringVar(&flags.policyGroup, "policy-group", "", "policy group for first run")
 	cmd.Flags().BoolVar(&flags.sudo, "sudo", true, "run bootstrap commands through sudo")
 	cmd.Flags().StringVar(&flags.bootstrapVersion, "bootstrap-version", "", "Cinc Client version to install")
-	cmd.Flags().StringVar(&flags.bootstrapURL, "bootstrap-url", remote.DefaultBootstrapURL, "Cinc install script URL")
-	cmd.Flags().DurationVar(&flags.interval, "interval", 0, "keep running Cinc Client this often, such as 30m, with a systemd timer (default: run it once)")
+	cmd.Flags().StringVar(&flags.bootstrapURL, "bootstrap-url", remote.DefaultBootstrapURL, "Cinc install script URL (default with WinRM: "+remote.DefaultWindowsBootstrapURL+")")
+	cmd.Flags().DurationVar(&flags.interval, "interval", 0, "keep running Cinc Client this often, such as 30m, with a systemd timer or a scheduled task (default: run it once)")
 	cmd.Flags().BoolVarP(&flags.verbose, "verbose", "v", false, "show everything the host prints, not just each step")
 	cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "print the bootstrap script without creating a client or connecting")
 	return cmd
+}
+
+func (f nodeBootstrapFlags) usesWinRM() bool {
+	return f.protocol == "winrm" || (f.protocol == "auto" && f.winrm.User != "")
 }
 
 // bootstrapSSHOptions is remoteOptions for bootstrap, which on a terminal
@@ -756,11 +801,18 @@ func promptNodeSSH(cmd *cobra.Command, query, sshCommand *string, flags *nodeSSH
 // terminal, on stderr. Without one the node is named after the host, as
 // --node-name documents, rather than after a line read from stdin.
 func promptNodeBootstrap(cmd *cobra.Command, reader *bufio.Reader, target *string, flags *nodeBootstrapFlags) error {
+	// The WinRM user is asked for later, with its password.
+	loginUser := func() string {
+		if flags.usesWinRM() {
+			return "winrm"
+		}
+		return flags.user
+	}
 	if !stdinIsTTY() {
 		if flags.nodeName == "" {
 			flags.nodeName = *target
 		}
-		return nodeBootstrapMissingError(*target, flags.user, flags.nodeName)
+		return nodeBootstrapMissingError(*target, loginUser(), flags.nodeName)
 	}
 	out := cmd.ErrOrStderr()
 	var err error
@@ -770,7 +822,7 @@ func promptNodeBootstrap(cmd *cobra.Command, reader *bufio.Reader, target *strin
 			return err
 		}
 	}
-	if flags.user == "" {
+	if loginUser() == "" {
 		flags.user, err = components.PromptWithDefault(reader, out, "SSH user", flags.user)
 		if err != nil {
 			return err
@@ -782,7 +834,7 @@ func promptNodeBootstrap(cmd *cobra.Command, reader *bufio.Reader, target *strin
 			return err
 		}
 	}
-	return nodeBootstrapMissingError(*target, flags.user, flags.nodeName)
+	return nodeBootstrapMissingError(*target, loginUser(), flags.nodeName)
 }
 
 // nodeSSHTargets resolves the hosts to connect to. With search, a matched
@@ -1147,7 +1199,7 @@ func hostList(hosts []string) string {
 
 // bootstrapCheckError explains why bootstrap can't go ahead on target, from
 // the result of remote.BootstrapCheck, or returns nil if it can.
-func bootstrapCheckError(target, user string, result remote.CommandResult) error {
+func bootstrapCheckError(target, user string, result remote.CommandResult, windows bool) error {
 	target = remote.SanitizeLine(target)
 	const unchanged = "Nothing was changed on the host or on your Cinc Server, so once that's fixed you can run the same command again."
 	if result.Reason != "" {
@@ -1157,20 +1209,30 @@ func bootstrapCheckError(target, user string, result remote.CommandResult) error
 		}
 		return errors.New(remote.SanitizeText(msg + "\n\n" + unchanged))
 	}
+	if result.ExitCode != 0 && windows {
+		return errors.New(remote.SanitizeText(fmt.Sprintf("we logged in to %s, but couldn't run PowerShell there: %s\n\n%s", target, scriptFailure(result), unchanged)))
+	}
 	if result.ExitCode != 0 {
 		return errors.New(remote.SanitizeText(fmt.Sprintf("we logged in to %s, but couldn't run a command there: %s\n\nCheck that %q has a normal login shell on that machine. %s",
 			target, scriptFailure(result), user, unchanged)))
 	}
 	var tools []string
+	var problems []string
 	var sudoPassword bool
 	for _, need := range remote.MissingFromCheck(result.Stdout) {
-		if need == remote.NeedPasswordlessSudo {
-			sudoPassword = true
+		if dir, ok := strings.CutPrefix(need, remote.NeedSafeDir); ok {
+			problems = append(problems, fmt.Sprintf("Cinc Client uses the folder %s, but on %s someone who isn't an administrator owns or can change something in it, or it has a link to another place. They could change what Cinc Client runs. Look at what's in it, then delete or rename it.", dir, target))
 			continue
 		}
-		tools = append(tools, need)
+		switch need {
+		case remote.NeedPasswordlessSudo:
+			sudoPassword = true
+		case remote.NeedAdministrator:
+			problems = append(problems, fmt.Sprintf("Installing Cinc Client takes an administrator, and %q doesn't have those rights on %s. Pass one with --winrm-user. If it's a local account that is one, run \"Enable-PSRemoting -Force\" on the host, which gives it its full rights over WinRM.", user, target))
+		default:
+			tools = append(tools, need)
+		}
 	}
-	var problems []string
 	if len(tools) > 0 {
 		problems = append(problems, fmt.Sprintf("Bootstrap needs %s, which %s doesn't have. Install what's missing with its package manager.", remote.JoinWords(tools), target))
 	}
@@ -1211,7 +1273,7 @@ If it belongs to another machine, pick a different name with --node-name.`, node
 }
 
 // bootstrapInterruptedError says what an interrupted bootstrap left behind.
-func bootstrapInterruptedError(target, nodeName string, result remote.CommandResult, cleanup bootstrapCleanup) error {
+func bootstrapInterruptedError(target, nodeName string, result remote.CommandResult, cleanup bootstrapCleanup, windows bool) error {
 	prog, target, name := progname.Get(), remote.SanitizeLine(target), remote.QuoteArg(nodeName)
 	msg := fmt.Sprintf("the bootstrap of %s was interrupted.", target)
 	switch cleanup {
@@ -1219,10 +1281,10 @@ func bootstrapInterruptedError(target, nodeName string, result remote.CommandRes
 		msg += " We removed the client we'd registered for it on your Cinc Server, so you can run the same command again."
 	case clientInUse:
 		msg += fmt.Sprintf(` The node had already registered, so we left %q on your Cinc Server. To finish its first run, run this on the host:
-  sudo cinc-client -j /etc/cinc/first-boot.json
+  %s
 To start over instead, delete the node and its client, then bootstrap again:
   %s node delete %s
-  %s client delete %s`, nodeName, prog, name, prog, name)
+  %s client delete %s`, nodeName, firstRunCommand(windows), prog, name, prog, name)
 	default:
 		msg += fmt.Sprintf(` We couldn't remove the client we'd registered for it on your Cinc Server, and a retry fails while it exists, so delete it first:
   %s client delete %s`, prog, name)
@@ -1231,6 +1293,14 @@ To start over instead, delete the node and its client, then bootstrap again:
 		msg += fmt.Sprintf("\n\n%s hasn't confirmed that it stopped, so the step it was on may still be finishing there. Give it a minute before you try again.", target)
 	}
 	return errors.New(remote.SanitizeText(msg))
+}
+
+// firstRunCommand finishes a bootstrap whose first run failed.
+func firstRunCommand(windows bool) string {
+	if windows {
+		return `cinc-client -j ` + remote.WindowsConfigDir + `\first-boot.json`
+	}
+	return "sudo cinc-client -j /etc/cinc/first-boot.json"
 }
 
 // cleanUpBootstrap deletes the client a failed or interrupted bootstrap
@@ -1277,7 +1347,7 @@ func scriptFailure(result remote.CommandResult) string {
 
 // bootstrapFailedError explains a failed bootstrap and what is left to do
 // about the client it had registered.
-func bootstrapFailedError(target, nodeName string, result remote.CommandResult, cleanup bootstrapCleanup) error {
+func bootstrapFailedError(target, nodeName string, result remote.CommandResult, cleanup bootstrapCleanup, windows bool) error {
 	prog := progname.Get()
 	target = remote.SanitizeLine(target)
 	name := remote.QuoteArg(nodeName)
@@ -1306,10 +1376,10 @@ We'd registered a client named %q for it on your Cinc Server, and couldn't remov
 		msg += fmt.Sprintf(`
 
 The node is registered: %q is on your Cinc Server, and Cinc Client is installed on the host. Only its first run failed, so fix what it reported and run it again there:
-  sudo cinc-client -j /etc/cinc/first-boot.json
+  %s
 To start over instead, delete the node and its client, then bootstrap again:
   %s node delete %s
-  %s client delete %s`, nodeName, prog, name, prog, name)
+  %s client delete %s`, nodeName, firstRunCommand(windows), prog, name, prog, name)
 	case clientUnknown:
 		msg += fmt.Sprintf(`
 

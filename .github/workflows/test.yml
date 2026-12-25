@@ -69,6 +69,12 @@ jobs:
       - name: Run the WinRM tests
         run: go test -count=1 -v -run "WinRM|CincClient" ./cli/remote
 
+      # Last, because it installs Cinc Client on the runner.
+      - name: Bootstrap this machine over WinRM
+        if: ${{ !cancelled() }}
+        working-directory: integration
+        run: go test -count=1 -v -timeout 20m -run "^TestCincServerNG$/^nodes$/^bootstrap-winrm$" ./cincserverng
+
   lint:
     name: Lint
     runs-on: ubuntu-latest

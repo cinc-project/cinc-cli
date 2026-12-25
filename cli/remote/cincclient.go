@@ -36,11 +36,13 @@ exit $LASTEXITCODE`, windowsPath, args))
 }
 
 // powershell is a command line that runs script. The script is encoded because
-// the login shell may be cmd.exe or PowerShell, which quote differently.
+// the login shell may be cmd.exe or PowerShell, which quote differently. Without
+// "-InputFormat None", PowerShell reads all of stdin itself, and waits for its
+// end, which WinRM doesn't send.
 func powershell(script string) string {
 	var raw []byte
 	for _, c := range utf16.Encode([]rune(script)) {
 		raw = binary.LittleEndian.AppendUint16(raw, c)
 	}
-	return "powershell -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand " + base64.StdEncoding.EncodeToString(raw)
+	return "powershell -NoProfile -NonInteractive -InputFormat None -OutputFormat Text -EncodedCommand " + base64.StdEncoding.EncodeToString(raw)
 }

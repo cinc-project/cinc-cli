@@ -57,6 +57,9 @@ func cincBinary(t *testing.T) string {
 			return
 		}
 		out := filepath.Join(dir, "cinc")
+		if runtime.GOOS == "windows" {
+			out += ".exe"
+		}
 		cmd := exec.Command("go", "build", "-C", root, "-o", out, "./apps/cinc")
 		if b, err := cmd.CombinedOutput(); err != nil {
 			binaryErr = fmt.Errorf("building cinc: %v\n%s", err, b)

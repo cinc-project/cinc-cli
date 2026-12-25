@@ -228,7 +228,7 @@ cinc databag list
 
 ### Bootstrapping a node
 
-`cinc node bootstrap` installs Cinc Client on a machine over SSH,
+`cinc node bootstrap` installs Cinc Client on a machine over SSH or WinRM,
 registers it with your server and does a first run:
 
 ```sh
@@ -252,6 +252,19 @@ Before you run it, check that:
 - **The node is ready.** It needs `curl`, and the SSH user must be able to
   run `sudo` without a password. (Logging in as root? Pass `--sudo=false`.)
 
+For a Windows host, pass `--winrm-user` in place of the SSH options:
+
+```sh
+cinc node bootstrap win01.example.com --winrm-user Administrator --node-name win01 \
+  --run-list 'recipe[base]' --interval 30m
+```
+
+It connects over WinRM, which has to be on: run `Enable-PSRemoting -Force` in an
+administrator's PowerShell on the host if it isn't. The user has to be an
+administrator. `cinc` asks for the password, or takes it from
+`CINC_WINRM_PASSWORD`. Pass `--winrm-ssl` on a network you don't trust;
+[Running Cinc Client now](#running-cinc-client-now) says why.
+
 `cinc` checks all of this before it changes anything, and says what each
 step is as it starts. `--verbose` shows everything the host prints. If the
 install fails, or you interrupt it with Ctrl-C, it removes the client it
@@ -262,11 +275,13 @@ server is gone, can leave the client behind. The next try then says it already
 exists: delete it with `cinc client delete <node name>` and run the command
 again.
 
-`--interval` sets up a systemd timer that keeps running Cinc Client. Leave
+`--interval` sets up a systemd timer, or a scheduled task on Windows, that keeps
+running Cinc Client. Leave
 it out and Cinc Client runs once, until something else starts it. To manage
 the schedule from a cookbook instead, use the
 [`chef_client_systemd_timer`](https://docs.chef.io/resources/chef_client_systemd_timer/)
-resource, which takes over the timer `--interval` made. The
+resource, which takes over the timer `--interval` made. On Windows that's
+[`chef_client_scheduled_task`](https://docs.chef.io/resources/chef_client_scheduled_task/). The
 [cinc-server-ng guide](https://github.com/cinc-project/cinc-server-ng/blob/main/docs/INSTALL.md#6-manage-the-node)
 has a complete example.
 
