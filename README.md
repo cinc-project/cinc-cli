@@ -129,7 +129,7 @@ the Linux AMD64 binary without installing Go:
 ```yaml
 - name: Install cinc
   env:
-    CINC_VERSION: v0.34.0
+    CINC_VERSION: v0.34.1
   run: |
     archive="cinc_${CINC_VERSION}_linux_amd64.tar.gz"
     curl -fsSL -o "$archive" "https://github.com/cinc-project/cinc-cli/releases/download/${CINC_VERSION}/${archive}"
