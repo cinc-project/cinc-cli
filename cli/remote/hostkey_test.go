@@ -136,3 +136,33 @@ func TestRunRejectsAHostThatDroppedItsKnownKeyType(t *testing.T) {
 		t.Fatalf("Reason = %q, want %q: %+v", result.Reason, ReasonHostKeyMismatch, result)
 	}
 }
+
+// TestRunShowsAnUnknownHostTheKeySSHWouldShow: we tell the user to compare the
+// fingerprint with another source, usually ssh, so a host with several keys has
+// to show the same one here as there.
+func TestRunShowsAnUnknownHostTheKeySSHWouldShow(t *testing.T) {
+	ed, ec, rs := testHostKeys(t)
+	for _, tc := range []struct {
+		name string
+		keys []crypto.Signer
+		want string
+	}{
+		{"ed25519 first", []crypto.Signer{rs, ec, ed}, "ED25519"},
+		{"then ecdsa", []crypto.Signer{rs, ec}, "ECDSA"},
+		{"then rsa", []crypto.Signer{rs}, "RSA"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			port, _ := startMultiKeySSHServer(t, tc.keys...)
+			writeKnownHosts(t, isolateHome(t), "")
+			result := NativeRunner{}.Run(context.Background(), Target{Host: "127.0.0.1"}, "true", SSHOptions{
+				User: "tester", Password: "secret", Port: port, Timeout: 5 * time.Second, VerifyHost: true,
+			})
+			if result.UnknownHostKey == nil {
+				t.Fatalf("the host isn't in known_hosts, so we should get its key: %+v", result)
+			}
+			if got := result.UnknownHostKey.Type(); got != tc.want {
+				t.Errorf("host key = %s, want %s, the one ssh shows", got, tc.want)
+			}
+		})
+	}
+}
