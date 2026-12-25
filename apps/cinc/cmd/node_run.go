@@ -8,7 +8,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/spf13/cobra"
 
@@ -258,16 +257,4 @@ func (r *nodeRunRunner) Run(ctx context.Context, target remote.Target, _ string,
 		target.Windows = true
 	}
 	return runner.Run(ctx, target, remote.CincClientCommand(target.Windows, r.flags.whyRun), opts)
-}
-
-// lockedWriter is a writer that several goroutines can share.
-type lockedWriter struct {
-	mu sync.Mutex
-	w  interface{ Write([]byte) (int, error) }
-}
-
-func (l *lockedWriter) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.w.Write(p)
 }
