@@ -13,7 +13,7 @@ import (
 const ServerExec = `sh -c 'umask 077; if [ "$(id -u)" = 0 ]; then as=; ` +
 	`elif command -v sudo >/dev/null 2>&1 && sudo -n sh -c : >/dev/null 2>&1; then as="sudo -n"; ` +
 	`else echo "` + checkMarker + NeedPasswordlessSudo + `"; exit 1; fi; ` +
-	`f=$(mktemp) || exit 1; trap "rm -f \"$f\"" EXIT; trap "exit 143" HUP INT TERM; cat >"$f" && $as sh "$f"'`
+	runStdin + `'`
 
 const serverFactMarker = "cinc-server-fact "
 
@@ -99,9 +99,18 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 143' HUP INT TERM
 # A new machine is often still installing updates, which holds the lock.
-apt() { apt-get -q -o DPkg::Lock::Timeout=300 "$@"; }
+apt() { LC_ALL=C apt-get -q -o DPkg::Lock::Timeout=300 "$@"; }
+# That setting doesn't cover the lock on the package lists.
+apt_update() {
+  for _ in $(seq 60); do
+    out=$(apt update 2>&1) && { echo "$out"; return 0; }
+    case $out in *"not get lock"*) sleep 5 ;; *) break ;; esac
+  done
+  echo "$out" >&2
+  return 1
+}
 add() {
-  if command -v apt-get >/dev/null 2>&1; then apt update && apt install -y "$@"; else dnf install -y "$@"; fi
+  if command -v apt-get >/dev/null 2>&1; then apt_update && apt install -y "$@"; else dnf install -y "$@"; fi
 }
 add_release() {
   command -v curl >/dev/null 2>&1 || add curl
