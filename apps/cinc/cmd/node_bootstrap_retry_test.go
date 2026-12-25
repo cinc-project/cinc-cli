@@ -24,7 +24,7 @@ type bootstrapHost struct {
 
 func (h *bootstrapHost) Run(_ context.Context, target remote.Target, command string, _ remote.SSHOptions) remote.CommandResult {
 	result, what := h.check, "check"
-	if command == remote.BootstrapExec {
+	if command == remote.BootstrapExec || command == remote.WindowsBootstrapExec {
 		result, what = h.script, "script"
 	}
 	h.ran = append(h.ran, what)

@@ -14,6 +14,10 @@ const DefaultBootstrapURL = "https://omnitruck.cinc.sh/install.sh"
 
 // BootstrapOptions describes the remote Cinc Client bootstrap script.
 type BootstrapOptions struct {
+	// Windows makes BootstrapCommand return PowerShell, for
+	// WindowsBootstrapStdin and WindowsBootstrapExec. It doesn't hold the key,
+	// and Sudo is ignored.
+	Windows          bool
 	NodeName         string
 	ServerURL        string
 	ClientKeyPEM     string
@@ -31,8 +35,8 @@ type BootstrapOptions struct {
 	// SSLVerifyMode is the profile's ssl_verify_mode, written to client.rb
 	// when set: :verify_peer or :verify_none.
 	SSLVerifyMode string
-	// Interval, when set, is how often a systemd timer runs Cinc Client after
-	// the first run.
+	// Interval, when set, is how often a systemd timer, or on Windows a
+	// scheduled task, runs Cinc Client after the first run.
 	Interval time.Duration
 }
 
@@ -84,6 +88,9 @@ func ValidateBootstrapOptions(opts BootstrapOptions) error {
 			return fmt.Errorf("bootstrap can't copy the trusted certificate %q to the node, because that isn't a plain file name. Rename the file in your trusted_certs_dir.", cert.Name)
 		}
 	}
+	if opts.Windows {
+		return validateWindowsBootstrap(opts)
+	}
 	return nil
 }
 
@@ -128,6 +135,9 @@ func BootstrapCommand(opts BootstrapOptions) (string, error) {
 	}
 	if opts.BootstrapURL == "" {
 		opts.BootstrapURL = DefaultBootstrapURL
+		if opts.Windows {
+			opts.BootstrapURL = DefaultWindowsBootstrapURL
+		}
 	}
 	if opts.Environment == "" {
 		opts.Environment = "_default"
@@ -136,7 +146,10 @@ func BootstrapCommand(opts BootstrapOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	clientRB := clientRB(opts)
+	if opts.Windows {
+		return windowsBootstrapScript(opts, string(firstBoot)), nil
+	}
+	clientRB := clientRB(opts, "/etc/cinc/client.pem", nodeTrustedCertsDir)
 	prefix := ""
 	if opts.Sudo {
 		prefix = "sudo "
@@ -237,11 +250,11 @@ func firstBootJSON(opts BootstrapOptions) ([]byte, error) {
 	return json.MarshalIndent(doc, "", "  ")
 }
 
-func clientRB(opts BootstrapOptions) string {
+func clientRB(opts BootstrapOptions, keyPath, trustedCertsDir string) string {
 	rb := fmt.Sprintf("chef_server_url %s\nnode_name %s\nclient_key %s\n",
-		rubylit.Quote(opts.ServerURL), rubylit.Quote(opts.NodeName), rubylit.Quote("/etc/cinc/client.pem"))
+		rubylit.Quote(opts.ServerURL), rubylit.Quote(opts.NodeName), rubylit.Quote(keyPath))
 	if len(opts.TrustedCerts) > 0 {
-		rb += "trusted_certs_dir " + rubylit.Quote(nodeTrustedCertsDir) + "\n"
+		rb += "trusted_certs_dir " + rubylit.Quote(trustedCertsDir) + "\n"
 	}
 	// ValidateBootstrapOptions allows only these two symbols, so the value
 	// is written as a Ruby symbol as is.

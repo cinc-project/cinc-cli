@@ -249,7 +249,7 @@ func TestNodeSSHFailureOutputIsSanitized(t *testing.T) {
 func TestBootstrapFailureSanitizesScriptOutputAndQuotesNames(t *testing.T) {
 	err := bootstrapFailedError("web01.example.com\x1b[2J", "web01;rm -rf ~", remote.CommandResult{
 		ExitCode: 1, Error: "Process exited with status 1", Stderr: "\x1b]0;owned\x07boom\r\n",
-	}, clientInUse)
+	}, clientInUse, false)
 	if strings.ContainsAny(err.Error(), "\x1b\x07\r") {
 		t.Errorf("raw control characters in:\n%q", err)
 	}

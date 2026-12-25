@@ -121,7 +121,7 @@ func TestClientRBDoesNotInterpolateRuby(t *testing.T) {
 	rb := clientRB(BootstrapOptions{
 		NodeName:  `web#{exec("id")}01`,
 		ServerURL: "https://cinc.example.test/organizations/acme",
-	})
+	}, "/etc/cinc/client.pem", nodeTrustedCertsDir)
 	if !strings.Contains(rb, `node_name 'web#{exec("id")}01'`) {
 		t.Fatalf("node_name should be a single-quoted literal, got:\n%s", rb)
 	}
@@ -135,7 +135,7 @@ func TestClientRBEscapesQuotesAndBackslashes(t *testing.T) {
 	rb := clientRB(BootstrapOptions{
 		NodeName:  `it's\ok`,
 		ServerURL: "https://x/organizations/o",
-	})
+	}, "/etc/cinc/client.pem", nodeTrustedCertsDir)
 	if !strings.Contains(rb, `node_name 'it\'s\\ok'`) {
 		t.Fatalf("node_name escaping wrong, got:\n%s", rb)
 	}
@@ -317,7 +317,7 @@ func TestClientRBCarriesSSLVerifyMode(t *testing.T) {
 		{":verify_peer", []string{"ssl_verify_mode :verify_peer\n"}, nil},
 		{":verify_none", []string{"ssl_verify_mode :verify_none\n"}, nil},
 	} {
-		rb := clientRB(BootstrapOptions{NodeName: "web01", ServerURL: "https://x/organizations/o", SSLVerifyMode: tc.mode})
+		rb := clientRB(BootstrapOptions{NodeName: "web01", ServerURL: "https://x/organizations/o", SSLVerifyMode: tc.mode}, "/etc/cinc/client.pem", nodeTrustedCertsDir)
 		for _, want := range tc.want {
 			if !strings.Contains(rb, want) {
 				t.Errorf("mode %q: client.rb missing %q:\n%s", tc.mode, want, rb)

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,9 +26,16 @@ const (
 	WinRMTLSPort = 5986
 )
 
-// winRMResponseTimeout is how long one WinRM request may go unanswered. A
-// command that prints nothing gets an answer every 60 seconds.
-const winRMResponseTimeout = 90 * time.Second
+const (
+	// winRMResponseTimeout is how long one WinRM request may go unanswered.
+	winRMResponseTimeout = 90 * time.Second
+	// winRMPollTime is how long the host holds a request for output when there
+	// is none. NTLM takes a single connection, so input, and the signal that
+	// stops a command, have to wait for that.
+	winRMPollTime = "PT5S"
+	// winRMInputSize is how much input fits in one message once it's encoded.
+	winRMInputSize = 100_000
+)
 
 // WinRMOptions configures connections to Windows hosts over WinRM.
 type WinRMOptions struct {
@@ -84,7 +92,8 @@ func CheckWinRMOptions(opts WinRMOptions) error {
 }
 
 // WinRMRunner is a Runner for Windows hosts that connects over WinRM. Of the
-// SSHOptions it is given it uses only OnOutput.
+// SSHOptions it is given it uses only Stdin and OnOutput. The command doesn't see
+// the end of its input.
 type WinRMRunner struct{ Options WinRMOptions }
 
 // Run executes command, a cmd.exe command line, on target.
@@ -109,10 +118,22 @@ func (r WinRMRunner) Run(ctx context.Context, target Target, command string, opt
 		return failed(result, winRMSessionError(target.Host, o, err))
 	}
 	defer func() { _ = shell.Close() }()
-	cmd, err := shell.ExecuteWithContext(ctx, command)
+	if ctx.Err() != nil {
+		return failed(result, &Error{Reason: ReasonSession, Summary: "we stopped before running anything there", Err: ctx.Err()})
+	}
+	client.Timeout = winRMPollTime
+	// The library sees the end of a context only between two polls, and then
+	// reports success, so stopping is up to us.
+	cmd, err := shell.ExecuteWithContext(context.WithoutCancel(ctx), command)
 	if err != nil {
 		return failed(result, winRMSessionError(target.Host, o, err))
 	}
+	stop := sync.OnceValue(cmd.Close)
+	stopped := make(chan struct{})
+	unhook := context.AfterFunc(ctx, func() {
+		defer close(stopped)
+		_ = stop()
+	})
 
 	var stdout, stderr bytes.Buffer
 	var out, errOut io.Writer = &stdout, &stderr
@@ -125,13 +146,29 @@ func (r WinRMRunner) Run(ctx context.Context, target Target, command string, opt
 	var wg sync.WaitGroup
 	wg.Go(func() { _, _ = io.Copy(out, cmd.Stdout) })
 	wg.Go(func() { _, _ = io.Copy(errOut, cmd.Stderr) })
+	inputErr := sendInput(cmd, opts.Stdin)
+	if inputErr != nil {
+		_ = stop()
+	}
 	cmd.Wait()
 	wg.Wait()
 	flush()
-	_ = cmd.Close()
+	interrupted := !unhook()
+	if interrupted {
+		<-stopped
+	}
+	stopErr := stop()
 
 	result.Stdout, result.Stderr = stdout.String(), stderr.String()
-	switch err := cmd.Error(); {
+	err = cmd.Error()
+	if err == nil {
+		err = inputErr
+	}
+	switch {
+	case interrupted:
+		result.ExitCode = 255
+		result.Error = "the command was interrupted"
+		result.MayBeRunning = stopErr != nil
 	case err != nil:
 		result.ExitCode = 255
 		result.Error = SanitizeText(fmt.Sprintf("lost the connection to %s while the command was running: %v", target.Host, err))
@@ -140,6 +177,15 @@ func (r WinRMRunner) Run(ctx context.Context, target Target, command string, opt
 		result.Error = fmt.Sprintf("Process exited with status %d", result.ExitCode)
 	}
 	return result
+}
+
+func sendInput(cmd *winrm.Command, input []byte) error {
+	for chunk := range slices.Chunk(input, winRMInputSize) {
+		if _, err := cmd.Stdin.Write(chunk); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // winRMTransport logs in with NTLM and encrypts each message with the key that

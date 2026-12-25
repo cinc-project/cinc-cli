@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -13,6 +14,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -28,6 +31,13 @@ import (
 // each command with two lines and exit status 3. It checks the requests a
 // command takes; TestRunOnRealWinRM covers NTLM and its encryption.
 func startFakeWinRM(t *testing.T, status int) (o WinRMOptions, commands func() []string) {
+	t.Helper()
+	return fakeWinRM(t, status, nil)
+}
+
+// fakeWinRM is startFakeWinRM with, if hold is set, a command that prints
+// nothing and runs until it's told to stop, which closes hold.
+func fakeWinRM(t *testing.T, status int, hold chan struct{}) (o WinRMOptions, commands func() []string) {
 	t.Helper()
 	old := winRMTransport
 	winRMTransport = func() winrm.Transporter { return winrm.NewClientWithDial(nil) }
@@ -52,8 +62,23 @@ func startFakeWinRM(t *testing.T, status int) (o WinRMOptions, commands func() [
 		case strings.Contains(req, "shell/Command<"):
 			got = append(got, req)
 			body = `<rsp:CommandResponse><rsp:CommandId>C1</rsp:CommandId></rsp:CommandResponse>`
+		case strings.Contains(req, "shell/Send<"):
+			data, _ := base64.StdEncoding.DecodeString(regexp.MustCompile(`Stream[^>]*>([^<]*)<`).FindStringSubmatch(req)[1])
+			got = append(got, "stdin:"+string(data))
+		case strings.Contains(req, "shell/Signal<"):
+			if hold != nil {
+				got = append(got, "stop")
+				close(hold)
+			}
 		case strings.Contains(req, "shell/Receive<"):
 			receives++
+			if hold != nil {
+				mu.Unlock()
+				<-hold
+				mu.Lock()
+				body = `<rsp:ReceiveResponse><rsp:CommandState CommandId="C1" State="http://schemas.microsoft.com/wbem/wsman/1/windows/shell/CommandState/Done"><rsp:ExitCode>0</rsp:ExitCode></rsp:CommandState></rsp:ReceiveResponse>`
+				break
+			}
 			if receives == 1 {
 				body = `<rsp:ReceiveResponse><rsp:Stream Name="stdout" CommandId="C1">` + b64("one\r\ntw") + `</rsp:Stream><rsp:CommandState CommandId="C1" State="http://schemas.microsoft.com/wbem/wsman/1/windows/shell/CommandState/Running"/></rsp:ReceiveResponse>`
 				break
@@ -90,6 +115,38 @@ func TestWinRMRun(t *testing.T) {
 	}
 	if got := commands(); len(got) != 1 || !strings.Contains(got[0], "some-command") {
 		t.Errorf("commands = %q", got)
+	}
+}
+
+// TestWinRMInput checks that input arrives whole, in messages that aren't too
+// big for WinRM.
+func TestWinRMInput(t *testing.T) {
+	o, got := startFakeWinRM(t, http.StatusOK)
+	input := strings.Repeat("0123456789", 25_000)
+	WinRMRunner{Options: o}.Run(context.Background(), Target{Host: "127.0.0.1"}, "x", SSHOptions{Stdin: []byte(input)})
+	arrived, messages := "", 0
+	for _, m := range got() {
+		if data, ok := strings.CutPrefix(m, "stdin:"); ok {
+			arrived += data
+			messages++
+		}
+	}
+	if arrived != input || messages != 3 {
+		t.Errorf("%d bytes arrived in %d messages, want %d in 3", len(arrived), messages, len(input))
+	}
+}
+
+func TestWinRMInterrupted(t *testing.T) {
+	o, got := fakeWinRM(t, http.StatusOK, make(chan struct{}))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	time.AfterFunc(200*time.Millisecond, cancel)
+	result := WinRMRunner{Options: o}.Run(ctx, Target{Host: "127.0.0.1"}, "x", SSHOptions{})
+	if result.ExitCode == 0 || result.Reason != "" || result.MayBeRunning {
+		t.Errorf("result = %+v", result)
+	}
+	if n := len(slices.DeleteFunc(got(), func(m string) bool { return m != "stop" })); n != 1 {
+		t.Errorf("told the command to stop %d times, want once", n)
 	}
 }
 
@@ -208,6 +265,87 @@ func TestRunOnRealWinRM(t *testing.T) {
 			}
 		})
 	}
+	t.Run("bootstrap check", func(t *testing.T) {
+		result := WinRMRunner{Options: good}.Run(context.Background(), Target{Host: host}, WindowsBootstrapCheck(), SSHOptions{})
+		if result.ExitCode != 0 || len(MissingFromCheck(result.Stdout)) > 0 || result.Stderr != "" {
+			t.Errorf("result = %+v", result)
+		}
+	})
+	// The test runs on the host itself, as a user of its own.
+	t.Run("unsafe folders", func(t *testing.T) {
+		dir := t.TempDir()
+		unsafe := func(deep string) string {
+			t.Helper()
+			r := WinRMRunner{Options: good}.Run(context.Background(), Target{Host: host},
+				powershell("$ProgressPreference = 'SilentlyContinue'\n"+testUnsafe+"Test-Unsafe "+psQuote(dir)+" "+deep), SSHOptions{})
+			if r.ExitCode != 0 || r.Stderr != "" {
+				t.Fatalf("result = %+v", r)
+			}
+			return strings.TrimSpace(r.Stdout)
+		}
+		run := func(name string, args ...string) {
+			t.Helper()
+			if out, err := exec.Command(name, args...).CombinedOutput(); err != nil {
+				t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+			}
+		}
+		file := filepath.Join(dir, "client.d", "x.rb")
+		if err := errors.Join(os.Mkdir(filepath.Dir(file), 0o700), os.WriteFile(file, nil, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		run("icacls", dir, "/setowner", "*S-1-5-32-544", "/T")
+		run("icacls", dir, "/reset")
+		run("icacls", dir, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F")
+		run("icacls", filepath.Join(dir, "*"), "/reset", "/T")
+		if got := unsafe("$true"); got != "False" {
+			t.Errorf("a folder only administrators can change: %s", got)
+		}
+		run("icacls", file, "/grant", "*S-1-5-32-545:M")
+		if got := unsafe("$true"); got != "True" {
+			t.Errorf("a file that users can change: %s", got)
+		}
+		run("icacls", file, "/reset")
+		run("icacls", file, "/setowner", "*S-1-5-32-545")
+		if got := unsafe("$true"); got != "True" {
+			t.Errorf("a file that a user owns: %s", got)
+		}
+		run("icacls", file, "/setowner", "*S-1-5-32-544")
+		run("cmd", "/c", "mklink", "/J", filepath.Join(dir, "link"), os.TempDir())
+		if got := unsafe("$false"); got != "True" {
+			t.Errorf("a link: %s", got)
+		}
+	})
+	t.Run("script on stdin", func(t *testing.T) {
+		const odd = "it's \u2018odd\u2019 $(x) é\n\"line 2\""
+		start := time.Now()
+		result := WinRMRunner{Options: good}.Run(context.Background(), Target{Host: host}, WindowsBootstrapExec, SSHOptions{
+			Stdin: WindowsBootstrapStdin(readLine("key")+"\nif ($key -ceq "+psQuote(odd)+") { exit 7 }; exit 8", odd),
+		})
+		if result.ExitCode != 7 || result.Stderr != "" {
+			t.Errorf("result = %+v", result)
+		}
+		if took := time.Since(start); took > 30*time.Second {
+			t.Errorf("took %s", took)
+		}
+	})
+	t.Run("interrupt", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		time.AfterFunc(8*time.Second, cancel)
+		start := time.Now()
+		result := WinRMRunner{Options: good}.Run(ctx, Target{Host: host}, powershell("ping.exe -n 120 127.0.0.77 | Out-Null"), SSHOptions{})
+		if result.ExitCode == 0 || result.Reason != "" || result.MayBeRunning {
+			t.Errorf("result = %+v", result)
+		}
+		if took := time.Since(start); took > 40*time.Second {
+			t.Errorf("took %s", took)
+		}
+		left := WinRMRunner{Options: good}.Run(context.Background(), Target{Host: host},
+			powershell("@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*127.0.0.77*' -and $_.Name -eq 'PING.EXE' }).Count"), SSHOptions{})
+		if strings.TrimSpace(left.Stdout) != "0" {
+			t.Errorf("the command is still running after it was interrupted: %+v", left)
+		}
+	})
 	t.Run("a certificate nobody vouches for", func(t *testing.T) {
 		o := secure
 		o.SkipVerify = false

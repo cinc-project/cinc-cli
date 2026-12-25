@@ -22,10 +22,68 @@ var newWinRMRunner = func(opts remote.WinRMOptions) remote.Runner { return remot
 
 type nodeRunFlags struct {
 	nodeSSHFlags
-	protocol    string
-	whyRun      bool
+	winRMFlags
+	protocol string
+	whyRun   bool
+}
+
+// winRMFlags are the flags for logging in to Windows hosts.
+type winRMFlags struct {
 	winrm       remote.WinRMOptions
 	winrmCAFile string
+}
+
+func addWinRMFlags(cmd *cobra.Command, flags *winRMFlags) {
+	cmd.Flags().StringVar(&flags.winrm.User, "winrm-user", "", `WinRM user, such as Administrator or DOMAIN\user`)
+	cmd.Flags().StringVar(&flags.winrm.Password, "winrm-password", "", "WinRM password (default: $CINC_WINRM_PASSWORD, or we ask)")
+	cmd.Flags().IntVar(&flags.winrm.Port, "winrm-port", 0, "WinRM port (default 5985, or 5986 with --winrm-ssl)")
+	cmd.Flags().BoolVar(&flags.winrm.TLS, "winrm-ssl", false, "connect to WinRM over HTTPS, and check the host's certificate")
+	cmd.Flags().StringVar(&flags.winrmCAFile, "winrm-ca-file", "", "PEM file of the CA to trust with --winrm-ssl (default: the CAs this system trusts)")
+	cmd.Flags().BoolVar(&flags.winrm.SkipVerify, "no-winrm-cert-verify", false, "accept any certificate with --winrm-ssl")
+}
+
+// checkProtocol checks --protocol and the WinRM flags.
+func checkProtocol(cmd *cobra.Command, protocol string, flags *winRMFlags) error {
+	switch protocol {
+	case "auto", "ssh", "winrm":
+	default:
+		return fmt.Errorf("--protocol has to be auto, ssh or winrm, not %q", protocol)
+	}
+	if !flags.winrm.TLS {
+		for _, name := range []string{"winrm-ca-file", "no-winrm-cert-verify"} {
+			if cmd.Flags().Changed(name) {
+				return fmt.Errorf("--%s is about the host's certificate, and there's only one with --winrm-ssl. Add that, or leave --%s out.", name, name)
+			}
+		}
+	}
+	if flags.winrmCAFile != "" {
+		pem, err := os.ReadFile(flags.winrmCAFile)
+		if err != nil {
+			return fmt.Errorf("we couldn't read the --winrm-ca-file: %w", err)
+		}
+		flags.winrm.CACert = pem
+	}
+	return nil
+}
+
+// winRMLogin makes sure there's a user and password for WinRM, asking for
+// what's missing if there's a terminal.
+func winRMLogin(cmd *cobra.Command, reader *bufio.Reader, flags *winRMFlags) (err error) {
+	o := &flags.winrm
+	if o.User == "" && stdinIsTTY() {
+		if o.User, err = components.PromptWithDefault(reader, cmd.ErrOrStderr(), "WinRM user", ""); err != nil {
+			return err
+		}
+	}
+	if o.Password == "" {
+		o.Password = os.Getenv("CINC_WINRM_PASSWORD")
+	}
+	if o.Password == "" && o.User != "" && stdinIsTTY() {
+		if o.Password, err = components.PromptPassword(cmd.InOrStdin(), cmd.ErrOrStderr(), "WinRM password for "+o.User); err != nil {
+			return err
+		}
+	}
+	return remote.CheckWinRMOptions(*o)
 }
 
 func newNodeRunCmd() *cobra.Command {
@@ -97,12 +155,7 @@ cinc node run win01 --winrm-user Administrator --why-run`,
 	addNodeSSHFlags(cmd, &flags.nodeSSHFlags)
 	cmd.Flags().StringVar(&flags.protocol, "protocol", "auto", "how to connect: ssh, winrm, or auto to go by each node's platform")
 	cmd.Flags().BoolVar(&flags.whyRun, "why-run", false, "show what Cinc Client would change, without changing anything")
-	cmd.Flags().StringVar(&flags.winrm.User, "winrm-user", "", `WinRM user, such as Administrator or DOMAIN\user`)
-	cmd.Flags().StringVar(&flags.winrm.Password, "winrm-password", "", "WinRM password (default: $CINC_WINRM_PASSWORD, or we ask)")
-	cmd.Flags().IntVar(&flags.winrm.Port, "winrm-port", 0, "WinRM port (default 5985, or 5986 with --winrm-ssl)")
-	cmd.Flags().BoolVar(&flags.winrm.TLS, "winrm-ssl", false, "connect to WinRM over HTTPS, and check the host's certificate")
-	cmd.Flags().StringVar(&flags.winrmCAFile, "winrm-ca-file", "", "PEM file of the CA to trust with --winrm-ssl (default: the CAs this system trusts)")
-	cmd.Flags().BoolVar(&flags.winrm.SkipVerify, "no-winrm-cert-verify", false, "accept any certificate with --winrm-ssl")
+	addWinRMFlags(cmd, &flags.winRMFlags)
 	cmd.Flags().BoolVar(&flags.skipSearch, "skip-search", false, "treat the arguments as host names to connect to, not as nodes on the Cinc Server")
 	cmd.Flags().StringVar(&flags.attribute, "attribute", "fqdn", "node attribute used as the host to connect to")
 	cmd.Flags().IntVar(&flags.concurrency, "concurrency", 10, "how many nodes to run on at the same time")
@@ -115,26 +168,7 @@ func checkNodeRunFlags(cmd *cobra.Command, args []string, flags *nodeRunFlags) e
 	if len(args) == 0 {
 		return fmt.Errorf("node run needs the nodes to run Cinc Client on: their names, or a search query. For example:\n  %[1]s node run web01 --ssh-user ubuntu\n  %[1]s node run role:web --ssh-user ubuntu", progname.Get())
 	}
-	switch flags.protocol {
-	case "auto", "ssh", "winrm":
-	default:
-		return fmt.Errorf("--protocol has to be auto, ssh or winrm, not %q", flags.protocol)
-	}
-	if !flags.winrm.TLS {
-		for _, name := range []string{"winrm-ca-file", "no-winrm-cert-verify"} {
-			if cmd.Flags().Changed(name) {
-				return fmt.Errorf("--%s is about the host's certificate, and there's only one with --winrm-ssl. Add that, or leave --%s out.", name, name)
-			}
-		}
-	}
-	if flags.winrmCAFile != "" {
-		pem, err := os.ReadFile(flags.winrmCAFile)
-		if err != nil {
-			return fmt.Errorf("we couldn't read the --winrm-ca-file: %w", err)
-		}
-		flags.winrm.CACert = pem
-	}
-	return nil
+	return checkProtocol(cmd, flags.protocol, &flags.winRMFlags)
 }
 
 // nodeRunTargets finds the hosts to run on. Unlike the search in node ssh, a
@@ -191,15 +225,12 @@ func (f nodeRunFlags) usesWinRM(t remote.Target) bool {
 // targets need, asking for what's missing if there's a terminal.
 func nodeRunLogins(cmd *cobra.Command, targets []remote.Target, flags *nodeRunFlags) error {
 	reader := bufio.NewReader(cmd.InOrStdin())
-	askUser := func(value *string, label string) (err error) {
-		if *value == "" && stdinIsTTY() {
-			*value, err = components.PromptWithDefault(reader, cmd.ErrOrStderr(), label, "")
-		}
-		return err
-	}
 	if slices.ContainsFunc(targets, func(t remote.Target) bool { return !flags.usesWinRM(t) }) {
-		if err := askUser(&flags.user, "SSH user"); err != nil {
-			return err
+		if flags.user == "" && stdinIsTTY() {
+			var err error
+			if flags.user, err = components.PromptWithDefault(reader, cmd.ErrOrStderr(), "SSH user", ""); err != nil {
+				return err
+			}
 		}
 		if err := remote.CheckOptions(remoteOptions(flags.nodeSSHFlags)); err != nil {
 			return err
@@ -218,20 +249,7 @@ func nodeRunLogins(cmd *cobra.Command, targets []remote.Target, flags *nodeRunFl
 			}
 			return fmt.Errorf("these hosts report that they run Windows, so we'd log in to them over WinRM: %s. If that's right, pass --winrm-user. To use SSH for every node, pass --protocol ssh. We haven't run Cinc Client anywhere.", strings.Join(hosts, ", "))
 		}
-		if err := askUser(&flags.winrm.User, "WinRM user"); err != nil {
-			return err
-		}
-		if flags.winrm.Password == "" {
-			flags.winrm.Password = os.Getenv("CINC_WINRM_PASSWORD")
-		}
-		if flags.winrm.Password == "" && flags.winrm.User != "" && stdinIsTTY() {
-			var err error
-			flags.winrm.Password, err = components.PromptPassword(cmd.InOrStdin(), cmd.ErrOrStderr(), "WinRM password for "+flags.winrm.User)
-			if err != nil {
-				return err
-			}
-		}
-		if err := remote.CheckWinRMOptions(flags.winrm); err != nil {
+		if err := winRMLogin(cmd, reader, &flags.winRMFlags); err != nil {
 			return err
 		}
 	}

@@ -2,6 +2,7 @@ package suite
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
@@ -40,6 +41,7 @@ var nodeFamily = family{cases: []testCase{
 	{"nodes/bootstrap-interrupt", []string{"node bootstrap"}, testNodeBootstrapInterrupt},
 	{"nodes/bootstrap-trust-host", []string{"node bootstrap"}, testNodeBootstrapTrustHost},
 	{"nodes/bootstrap-progress", []string{"node bootstrap"}, testNodeBootstrapProgress},
+	{"nodes/bootstrap-winrm", []string{"node bootstrap", "node run"}, testNodeBootstrapWinRM},
 	{"nodes/bootstrap-policy", []string{"node bootstrap"}, testNodeBootstrapPolicy},
 }}
 
@@ -529,6 +531,61 @@ func testNodeBootstrap(t *testing.T, tgt Target, c *cli) {
 	if client["name"] != name && client["clientname"] != name {
 		t.Errorf("client show after bootstrap = %v, want client %s", client, name)
 	}
+}
+
+// testNodeBootstrapWinRM bootstraps a Windows host for real, which takes this
+// machine to be one: CI sets CINC_TEST_WINRM_* on its Windows machine. Anywhere
+// else, it only checks that a host that can't be reached changes nothing.
+func testNodeBootstrapWinRM(t *testing.T, _ Target, c *cli) {
+	name := uniqueName(t, "win")
+	c.cleanup("node", "delete", name, "--config", c.credentialsPath())
+	c.cleanup("client", "delete", name, "--config", c.credentialsPath())
+	host, user := os.Getenv("CINC_TEST_WINRM_HOST"), os.Getenv("CINC_TEST_WINRM_USER")
+	c.env = append(c.env, "CINC_WINRM_PASSWORD="+cmp.Or(os.Getenv("CINC_TEST_WINRM_PASSWORD"), "x"))
+	args := []string{"node", "bootstrap", cmp.Or(host, "127.0.0.1"), "--winrm-user", cmp.Or(user, "Administrator"),
+		"--node-name", name, "--config", c.credentialsPath()}
+
+	r := c.fail(append(args, "--winrm-port", "1")...)
+	wantFailure(t, r, "port 1")
+	wantFailure(t, r, "Nothing was changed")
+	if r := c.exec(runOpts{}, "client", "show", name, "--config", c.credentialsPath()); !isNotFound(r) {
+		t.Errorf("bootstrap registered a client for a host it couldn't reach: %s", r)
+	}
+	if host == "" {
+		return
+	}
+
+	r = c.fail(append(args, "--bootstrap-version", "0.0.1")...)
+	wantFailure(t, r, "Failed to download")
+	wantFailure(t, r, "removed the client")
+	if strings.Contains(r.stderr, "CLIXML") || strings.Contains(r.stderr, "<Obj") {
+		t.Errorf("the error has PowerShell's XML in it: %s", r)
+	}
+
+	out := c.exec(runOpts{}, append(args, "--interval", "30m", "--verbose")...)
+	if out.exitCode != 0 {
+		t.Fatalf("bootstrap failed: %s", out)
+	}
+	t.Logf("bootstrap: %s", out)
+	if strings.Contains(out.stderr, "CLIXML") {
+		t.Error("the output has PowerShell's XML in it")
+	}
+	c.run("node", "show", name, "--config", c.credentialsPath())
+	for what, tc := range map[string]struct{ script, want string }{
+		"the key's readers": {`((Get-Acl C:\cinc\client.pem).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique) -join ' '`, "S-1-5-18 S-1-5-32-544"},
+		"the schedule":      {`(Get-ScheduledTask -TaskName cinc-client).Triggers[0].Repetition.Interval`, "PT30M"},
+		"the scheduled run": {`Start-ScheduledTask -TaskName cinc-client; foreach ($i in 1..60) { Start-Sleep 2; $task = Get-ScheduledTask -TaskName cinc-client; if ($task.State -eq 'Ready') { break } }; ($task | Get-ScheduledTaskInfo).LastTaskResult`, "0"},
+	} {
+		cmd := exec.Command("powershell", "-NoProfile", "-Command", tc.script)
+		// PowerShell 7, which CI runs this from, sets it to modules that
+		// Windows PowerShell can't load.
+		cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(strings.ToLower(kv), "psmodulepath=") })
+		b, err := cmd.CombinedOutput()
+		if got := strings.TrimSpace(string(b)); err != nil || got != tc.want {
+			t.Errorf("%s: %q, want %q (%v)", what, got, tc.want, err)
+		}
+	}
+	c.run("node", "run", host, "--skip-search", "--protocol", "winrm", "--winrm-user", user, "--config", c.credentialsPath())
 }
 
 // testNodeBootstrapHostNotReady checks that a host bootstrap can't work on
