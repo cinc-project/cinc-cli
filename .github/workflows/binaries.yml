@@ -32,7 +32,7 @@ jobs:
           # ships is never built from it.
           cache: false
 
-      - name: Build archives
+      - name: Build archives and packages
         env:
           VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
         run: make dist
@@ -45,13 +45,26 @@ jobs:
           tar -xzf "dist/cinc_${VERSION}_linux_amd64.tar.gz" -C /tmp
           "/tmp/cinc_${VERSION}_linux_amd64/cinc" version
 
+      - name: Verify Linux packages
+        env:
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
+        run: |
+          sudo apt-get install -y "./dist/cinc_${VERSION}_linux_amd64.deb"
+          test "$(command -v cinc)" = /usr/bin/cinc
+          cinc version | grep -F "cinc ${VERSION}"
+          docker run --rm -e VERSION -v "$PWD/dist:/dist:ro" rockylinux/rockylinux:9 sh -ec '
+            dnf install -y --disablerepo="*" "/dist/cinc_${VERSION}_linux_amd64.rpm"
+            cinc version | grep -F "cinc ${VERSION}"'
+          (cd dist && sha256sum -c SHA256SUMS)
+
       - name: Publish GitHub release assets
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          assets=(dist/*.tar.gz dist/*.deb dist/*.rpm dist/SHA256SUMS)
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS --clobber
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
           fi
