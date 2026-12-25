@@ -26,7 +26,7 @@ func TestWindowsBootstrapScript(t *testing.T) {
 	}
 	wantAll(t, "the script", script,
 		DefaultWindowsBootstrapURL, "-version '18.1.0'", `WriteAllText('C:\cinc\client.pem', $key)`,
-		"client_key ''C:/cinc/client.pem''", "trusted_certs_dir ''C:/cinc/trusted_certs''", `trusted_certs\ca.crt', 'THE CA')`,
+		"client_key ''C:/cinc/client.pem''", "authentication_protocol_version ''1.3''", "trusted_certs_dir ''C:/cinc/trusted_certs''", `trusted_certs\ca.crt', 'THE CA')`,
 		"recipe[base]", "-Seconds 1800", "-Seconds 300", "-TaskName 'cinc-client'")
 	// Windows can log scripts.
 	if strings.Contains(script, "PRIVATE KEY") || strings.Contains(script, "secret") {
