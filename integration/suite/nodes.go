@@ -520,7 +520,7 @@ func testNodeBootstrapHostNotReady(t *testing.T, _ Target, c *cli) {
 // again: the first one takes its client off the server.
 func testNodeBootstrapRetry(t *testing.T, _ Target, c *cli) {
 	s := startSSHServer(t, "")
-	s.failNextBootstrap = true
+	s.failNext()
 	name := uniqueName(t, "boot")
 	c.cleanup("client", "delete", name)
 	args := append([]string{"node", "bootstrap", "127.0.0.1", "--node-name", name}, s.sshArgs()...)

@@ -29,6 +29,13 @@ type sshServer struct {
 	failNextBootstrap bool
 }
 
+// failNext makes the next bootstrap script exit with status 1.
+func (s *sshServer) failNext() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failNextBootstrap = true
+}
+
 // sshArgs are the flags that point a node ssh or bootstrap at the server.
 func (s *sshServer) sshArgs() []string {
 	return []string{
