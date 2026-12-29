@@ -11,7 +11,7 @@ require (
 	charm.land/cvt v1.1.0
 	github.com/cinc-project/cinc-api v1.2.0
 	github.com/cinc-project/cinc-cli v0.0.0
-	github.com/cinc-project/cinc-server-ng v0.26.0
+	github.com/cinc-project/cinc-server-ng v0.29.0
 	github.com/creack/pty v1.1.24
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/crypto v0.62.0
